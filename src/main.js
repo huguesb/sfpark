@@ -57,6 +57,12 @@ async function init() {
         );
         console.log('UI controller initialized');
 
+        // Set up network status monitoring
+        setupNetworkMonitoring();
+
+        // Update last update time
+        app.uiController.updateLastUpdateTime();
+
         // Hide loading overlay
         const loadingOverlay = document.getElementById('loading-overlay');
         if (loadingOverlay) {
@@ -71,13 +77,95 @@ async function init() {
         // Show error to user
         const loadingOverlay = document.getElementById('loading-overlay');
         if (loadingOverlay) {
+            const spinner = loadingOverlay.querySelector('.spinner');
             const message = loadingOverlay.querySelector('p');
+
+            if (spinner) spinner.style.display = 'none';
             if (message) {
                 message.textContent = 'Failed to load application. Please refresh the page.';
                 message.style.color = '#f44336';
             }
+
+            // Add retry button
+            const retryBtn = document.createElement('button');
+            retryBtn.textContent = 'Retry';
+            retryBtn.style.cssText = `
+                margin-top: 16px;
+                padding: 10px 24px;
+                background: #2196F3;
+                color: white;
+                border: none;
+                border-radius: 6px;
+                cursor: pointer;
+                font-size: 16px;
+            `;
+            retryBtn.onclick = () => location.reload();
+            loadingOverlay.appendChild(retryBtn);
         }
     }
+}
+
+/**
+ * Set up network status monitoring
+ */
+function setupNetworkMonitoring() {
+    // Monitor online/offline status
+    window.addEventListener('online', () => {
+        console.log('Network connection restored');
+        if (app.dataLoader) {
+            app.dataLoader.hideStaleDataWarning();
+        }
+
+        // Show notification
+        showNetworkNotification('Back online', 'success');
+    });
+
+    window.addEventListener('offline', () => {
+        console.log('Network connection lost');
+        if (app.dataLoader) {
+            app.dataLoader.showStaleDataWarning();
+        }
+
+        // Show notification
+        showNetworkNotification('No network connection - using cached data', 'warning');
+    });
+}
+
+/**
+ * Show network status notification
+ * @param {string} message Notification message
+ * @param {string} type Notification type (success, warning, error)
+ */
+function showNetworkNotification(message, type) {
+    const colors = {
+        success: '#4CAF50',
+        warning: '#ff9800',
+        error: '#f44336'
+    };
+
+    const notification = document.createElement('div');
+    notification.textContent = message;
+    notification.style.cssText = `
+        position: fixed;
+        top: 80px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: ${colors[type] || colors.warning};
+        color: white;
+        padding: 12px 24px;
+        border-radius: 8px;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+        z-index: 10000;
+        font-size: 14px;
+    `;
+
+    document.body.appendChild(notification);
+
+    setTimeout(() => {
+        notification.style.opacity = '0';
+        notification.style.transition = 'opacity 0.3s';
+        setTimeout(() => notification.remove(), 300);
+    }, 3000);
 }
 
 // Start the application when DOM is ready
