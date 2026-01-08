@@ -3,12 +3,15 @@
  * Manages layer visibility, styling, and filtering
  */
 
+import { metersToGeoJSON } from './utils.js';
+
 export class LayerManager {
     constructor(map, dataLoader) {
         this.map = map;
         this.dataLoader = dataLoader;
-        this.layers = new Map();
-        this.layerGroups = new Map();
+        this.layers = new Map(); // Stores loaded data
+        this.layerGroups = new Map(); // Stores Leaflet layer groups
+        this.activeFilters = new Map(); // Stores active filters per layer
     }
 
     /**
@@ -18,12 +21,27 @@ export class LayerManager {
     async showLayer(layerName) {
         console.log(`Showing layer: ${layerName}`);
 
-        // TODO: Implement layer showing logic
-        // - Check if layer already loaded
-        // - Fetch data if needed
-        // - Create Leaflet layer with appropriate styling
-        // - Add to map
-        // - Store in layerGroups
+        // If layer is already visible, do nothing
+        if (this.isLayerVisible(layerName)) {
+            console.log(`Layer ${layerName} is already visible`);
+            return;
+        }
+
+        // Check if data is already loaded
+        let data = this.layers.get(layerName);
+
+        if (!data) {
+            // Fetch data based on layer name
+            data = await this.fetchLayerData(layerName);
+            this.layers.set(layerName, data);
+        }
+
+        // Create and add layer to map
+        const layerGroup = this.createLayerGroup(layerName, data);
+        this.layerGroups.set(layerName, layerGroup);
+        layerGroup.addTo(this.map);
+
+        console.log(`Layer ${layerName} added to map`);
     }
 
     /**
@@ -53,6 +71,327 @@ export class LayerManager {
     }
 
     /**
+     * Fetch layer data from appropriate source
+     * @param {string} layerName Name of the layer
+     * @returns {Promise<Object>} Layer data
+     */
+    async fetchLayerData(layerName) {
+        switch (layerName) {
+            case 'parkingRegulations':
+                return await this.dataLoader.fetchParkingRegulations();
+
+            case 'streetSweeping':
+                return await this.dataLoader.fetchStreetSweeping();
+
+            case 'parkingMeters': {
+                const metersData = await this.dataLoader.fetchParkingMeters();
+                // Convert to GeoJSON format
+                return metersToGeoJSON(metersData);
+            }
+
+            case 'blueZones':
+                return await this.dataLoader.fetchBlueZones();
+
+            default:
+                throw new Error(`Unknown layer: ${layerName}`);
+        }
+    }
+
+    /**
+     * Create Leaflet layer group for data
+     * @param {string} layerName Name of the layer
+     * @param {Object} data GeoJSON data
+     * @returns {L.LayerGroup} Leaflet layer group
+     */
+    createLayerGroup(layerName, data) {
+        // Special handling for parking meters (use marker clustering)
+        if (layerName === 'parkingMeters') {
+            return this.createMetersLayer(data);
+        }
+
+        // Create GeoJSON layer with styling
+        const geoJsonLayer = L.geoJSON(data, {
+            style: (feature) => this.getFeatureStyle(layerName, feature),
+            pointToLayer: (feature, latlng) => {
+                return L.circleMarker(latlng, this.getPointStyle(layerName, feature));
+            },
+            onEachFeature: (feature, layer) => {
+                this.addFeatureInteractions(layerName, feature, layer);
+            }
+        });
+
+        // Update feature count in UI
+        if (data.features) {
+            this.updateFeatureCount(layerName, data.features.length);
+        }
+
+        return geoJsonLayer;
+    }
+
+    /**
+     * Create clustered marker layer for parking meters
+     * @param {Object} data GeoJSON data
+     * @returns {L.MarkerClusterGroup} Clustered marker layer
+     */
+    createMetersLayer(data) {
+        const clusterGroup = L.markerClusterGroup({
+            maxClusterRadius: 50,
+            spiderfyOnMaxZoom: true,
+            showCoverageOnHover: false,
+            zoomToBoundsOnClick: true
+        });
+
+        if (!data.features) return clusterGroup;
+
+        data.features.forEach(feature => {
+            const coords = feature.geometry.coordinates;
+            const marker = L.marker([coords[1], coords[0]], {
+                icon: this.getMeterIcon()
+            });
+
+            // Add popup
+            marker.bindPopup(() => this.createMeterPopup(feature.properties));
+
+            clusterGroup.addLayer(marker);
+        });
+
+        // Update feature count
+        this.updateFeatureCount('parkingMeters', data.features.length);
+
+        return clusterGroup;
+    }
+
+    /**
+     * Get style for a feature
+     * @param {string} layerName Name of the layer
+     * @param {Object} feature GeoJSON feature
+     * @returns {Object} Leaflet style options
+     */
+    getFeatureStyle(layerName, feature) {
+        const props = feature.properties;
+
+        switch (layerName) {
+            case 'parkingRegulations':
+                return {
+                    color: '#3388ff',
+                    weight: 2,
+                    opacity: 0.7,
+                    fillOpacity: 0.2,
+                    fillColor: '#3388ff'
+                };
+
+            case 'streetSweeping':
+                return {
+                    color: this.getStreetSweepingColor(props),
+                    weight: 3,
+                    opacity: 0.8
+                };
+
+            case 'blueZones':
+                return {
+                    color: '#0066cc',
+                    weight: 2,
+                    opacity: 0.8,
+                    fillColor: '#0066cc',
+                    fillOpacity: 0.3
+                };
+
+            default:
+                return {
+                    color: '#666',
+                    weight: 2,
+                    opacity: 0.6
+                };
+        }
+    }
+
+    /**
+     * Get point marker style
+     * @param {string} layerName Name of the layer
+     * @param {Object} feature GeoJSON feature
+     * @returns {Object} Leaflet circle marker options
+     */
+    getPointStyle(layerName, feature) {
+        return {
+            radius: 6,
+            fillColor: '#3388ff',
+            color: '#fff',
+            weight: 1,
+            opacity: 1,
+            fillOpacity: 0.8
+        };
+    }
+
+    /**
+     * Get color for street sweeping based on day of week
+     * @param {Object} props Feature properties
+     * @returns {string} Color hex code
+     */
+    getStreetSweepingColor(props) {
+        const dayColors = {
+            'Mon': '#e6194B',
+            'Tue': '#f58231',
+            'Wed': '#ffe119',
+            'Thu': '#3cb44b',
+            'Fri': '#4363d8',
+            'Sat': '#911eb4',
+            'Sun': '#f032e6'
+        };
+
+        // Try to extract day from properties
+        const weekday = props.weekday || props.day || props.WEEKDAY;
+        if (weekday) {
+            const day = weekday.substring(0, 3);
+            return dayColors[day] || '#888888';
+        }
+
+        return '#888888';
+    }
+
+    /**
+     * Get custom icon for parking meter
+     * @returns {L.DivIcon} Custom marker icon
+     */
+    getMeterIcon() {
+        return L.divIcon({
+            className: 'meter-icon',
+            html: '<div style="width: 10px; height: 10px; background: #2196F3; border: 2px solid white; border-radius: 50%;"></div>',
+            iconSize: [14, 14],
+            iconAnchor: [7, 7]
+        });
+    }
+
+    /**
+     * Add interactions (click, hover) to a feature
+     * @param {string} layerName Name of the layer
+     * @param {Object} feature GeoJSON feature
+     * @param {L.Layer} layer Leaflet layer
+     */
+    addFeatureInteractions(layerName, feature, layer) {
+        // Add click popup
+        layer.on('click', (e) => {
+            const content = this.createFeaturePopup(layerName, feature.properties);
+            L.popup()
+                .setLatLng(e.latlng)
+                .setContent(content)
+                .openOn(this.map);
+        });
+
+        // Add hover effect
+        layer.on('mouseover', () => {
+            layer.setStyle({
+                weight: 4,
+                opacity: 1,
+                fillOpacity: 0.4
+            });
+        });
+
+        layer.on('mouseout', () => {
+            layer.setStyle(this.getFeatureStyle(layerName, feature));
+        });
+    }
+
+    /**
+     * Create popup content for a feature
+     * @param {string} layerName Name of the layer
+     * @param {Object} props Feature properties
+     * @returns {string} HTML content
+     */
+    createFeaturePopup(layerName, props) {
+        switch (layerName) {
+            case 'parkingRegulations':
+                return this.createRegulationsPopup(props);
+
+            case 'streetSweeping':
+                return this.createSweepingPopup(props);
+
+            case 'blueZones':
+                return this.createBlueZonePopup(props);
+
+            default:
+                return `<div class="popup-content"><pre>${JSON.stringify(props, null, 2)}</pre></div>`;
+        }
+    }
+
+    /**
+     * Create popup for parking regulations
+     * @param {Object} props Feature properties
+     * @returns {string} HTML content
+     */
+    createRegulationsPopup(props) {
+        return `
+            <div class="popup-content">
+                <h3>Parking Regulations</h3>
+                ${props.street_name ? `<p><strong>Street:</strong> ${props.street_name}</p>` : ''}
+                ${props.rpp_zone ? `<p><strong>RPP Zone:</strong> ${props.rpp_zone}</p>` : ''}
+                ${props.time_limit ? `<p><strong>Time Limit:</strong> ${props.time_limit}</p>` : ''}
+                ${props.hours ? `<p><strong>Hours:</strong> ${props.hours}</p>` : ''}
+                ${props.days ? `<p><strong>Days:</strong> ${props.days}</p>` : ''}
+            </div>
+        `;
+    }
+
+    /**
+     * Create popup for street sweeping
+     * @param {Object} props Feature properties
+     * @returns {string} HTML content
+     */
+    createSweepingPopup(props) {
+        return `
+            <div class="popup-content">
+                <h3>Street Cleaning</h3>
+                ${props.street_name || props.streetname ? `<p><strong>Street:</strong> ${props.street_name || props.streetname}</p>` : ''}
+                ${props.weekday ? `<p><strong>Day:</strong> ${props.weekday}</p>` : ''}
+                ${props.fromhour || props.tohour ? `<p><strong>Time:</strong> ${props.fromhour || ''} - ${props.tohour || ''}</p>` : ''}
+            </div>
+        `;
+    }
+
+    /**
+     * Create popup for blue zone
+     * @param {Object} props Feature properties
+     * @returns {string} HTML content
+     */
+    createBlueZonePopup(props) {
+        return `
+            <div class="popup-content">
+                <h3>Accessible Parking (Blue Zone)</h3>
+                ${props.street_name ? `<p><strong>Street:</strong> ${props.street_name}</p>` : ''}
+                ${props.location ? `<p><strong>Location:</strong> ${props.location}</p>` : ''}
+            </div>
+        `;
+    }
+
+    /**
+     * Create popup for parking meter
+     * @param {Object} props Feature properties
+     * @returns {string} HTML content
+     */
+    createMeterPopup(props) {
+        return `
+            <div class="popup-content">
+                <h3>Parking Meter</h3>
+                ${props.street_name ? `<p><strong>Street:</strong> ${props.street_name}</p>` : ''}
+                ${props.cap_color ? `<p><strong>Cap Color:</strong> ${props.cap_color}</p>` : ''}
+                ${props.meter_type ? `<p><strong>Type:</strong> ${props.meter_type}</p>` : ''}
+                ${props.post_id ? `<p><strong>Post ID:</strong> ${props.post_id}</p>` : ''}
+            </div>
+        `;
+    }
+
+    /**
+     * Update feature count in UI
+     * @param {string} layerName Name of the layer
+     * @param {number} count Number of features
+     */
+    updateFeatureCount(layerName, count) {
+        const countEl = document.querySelector(`[data-count="${layerName}"]`);
+        if (countEl) {
+            countEl.textContent = `(${count.toLocaleString()})`;
+        }
+    }
+
+    /**
      * Apply filters to a layer
      * @param {string} layerName Name of the layer
      * @param {Object} filters Filter criteria
@@ -60,10 +399,62 @@ export class LayerManager {
     applyFilters(layerName, filters) {
         console.log(`Applying filters to ${layerName}:`, filters);
 
-        // TODO: Implement filtering logic
-        // - Get layer features
-        // - Match against filter criteria
-        // - Update feature visibility/opacity
+        this.activeFilters.set(layerName, filters);
+
+        const layerGroup = this.layerGroups.get(layerName);
+        if (!layerGroup) return;
+
+        let visibleCount = 0;
+
+        layerGroup.eachLayer((layer) => {
+            if (layer.feature) {
+                const shouldShow = this.matchesFilters(layer.feature.properties, filters);
+
+                if (shouldShow) {
+                    layer.setStyle({ opacity: 0.7, fillOpacity: 0.2 });
+                    visibleCount++;
+                } else {
+                    layer.setStyle({ opacity: 0, fillOpacity: 0 });
+                }
+            }
+        });
+
+        // Update feature count
+        this.updateFeatureCount(layerName, visibleCount);
+    }
+
+    /**
+     * Check if feature properties match filter criteria
+     * @param {Object} props Feature properties
+     * @param {Object} filters Filter criteria
+     * @returns {boolean} True if matches
+     */
+    matchesFilters(props, filters) {
+        // If no filters, show everything
+        if (!filters || Object.keys(filters).length === 0) {
+            return true;
+        }
+
+        // Check each filter criterion
+        for (const [key, value] of Object.entries(filters)) {
+            if (value === null || value === undefined || value === '') {
+                continue;
+            }
+
+            // Handle array values (multi-select)
+            if (Array.isArray(value)) {
+                if (value.length > 0 && !value.includes(props[key])) {
+                    return false;
+                }
+            } else {
+                // Handle single value
+                if (props[key] !== value) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -83,5 +474,29 @@ export class LayerManager {
     isLayerVisible(layerName) {
         const layerGroup = this.layerGroups.get(layerName);
         return layerGroup && this.map.hasLayer(layerGroup);
+    }
+
+    /**
+     * Clear all filters on a layer
+     * @param {string} layerName Name of the layer
+     */
+    clearFilters(layerName) {
+        this.activeFilters.delete(layerName);
+
+        const layerGroup = this.layerGroups.get(layerName);
+        if (!layerGroup) return;
+
+        let totalCount = 0;
+
+        layerGroup.eachLayer((layer) => {
+            if (layer.feature) {
+                const style = this.getFeatureStyle(layerName, layer.feature);
+                layer.setStyle(style);
+                totalCount++;
+            }
+        });
+
+        // Update feature count
+        this.updateFeatureCount(layerName, totalCount);
     }
 }
