@@ -1,0 +1,46 @@
+/**
+ * Map initialization and configuration
+ * Sets up Leaflet map with OpenStreetMap tiles and SF Bay Area bounds
+ */
+
+// San Francisco Bay Area bounds
+export const SF_BOUNDS = L.latLngBounds(
+    L.latLng(37.70, -122.53),  // Southwest corner
+    L.latLng(37.84, -122.35)   // Northeast corner
+);
+
+// Default center (SF City Hall)
+export const SF_CENTER = [37.7749, -122.4194];
+export const DEFAULT_ZOOM = 13;
+
+/**
+ * Initialize and configure the Leaflet map
+ * @returns {L.Map} Configured Leaflet map instance
+ */
+export function initializeMap() {
+    const map = L.map('map', {
+        center: SF_CENTER,
+        zoom: DEFAULT_ZOOM,
+        maxBounds: SF_BOUNDS,
+        maxBoundsViscosity: 1.0,  // Hard boundary - can't drag outside
+        minZoom: 11,              // Prevent zooming out too far
+        maxZoom: 18,              // Maximum detail level
+        zoomControl: true         // Show zoom controls
+    });
+
+    // Add OpenStreetMap tile layer
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        bounds: SF_BOUNDS,  // Only load tiles within SF bounds
+        maxZoom: 19
+    }).addTo(map);
+
+    // Add scale control
+    L.control.scale({
+        imperial: true,
+        metric: false,
+        position: 'bottomleft'
+    }).addTo(map);
+
+    return map;
+}

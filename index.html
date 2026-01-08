@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SF Park - San Francisco Parking Data</title>
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+          crossorigin=""/>
+
+    <!-- Leaflet MarkerCluster CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+
+    <!-- App styles -->
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!-- Map container -->
+    <div id="map"></div>
+
+    <!-- Search bar -->
+    <div id="search-container" class="control-container">
+        <input type="text" id="search-input" placeholder="Search address in San Francisco..." />
+        <div id="search-results" class="search-results hidden"></div>
+    </div>
+
+    <!-- Layer controls -->
+    <div id="layer-controls" class="control-panel">
+        <div class="panel-header">
+            <h3>Layers</h3>
+            <button id="panel-toggle" class="panel-toggle" aria-label="Toggle panel">▼</button>
+        </div>
+
+        <div class="panel-content">
+            <!-- Layer toggles -->
+            <div class="layer-section">
+                <div class="layer-toggle">
+                    <label>
+                        <input type="checkbox" data-layer="parkingRegulations" id="layer-regulations">
+                        <span>Parking Permit Zones</span>
+                        <span class="feature-count" data-count="parkingRegulations"></span>
+                    </label>
+                </div>
+
+                <div class="layer-toggle">
+                    <label>
+                        <input type="checkbox" data-layer="streetSweeping" id="layer-sweeping">
+                        <span>Street Cleaning</span>
+                        <span class="feature-count" data-count="streetSweeping"></span>
+                    </label>
+                </div>
+
+                <div class="layer-toggle">
+                    <label>
+                        <input type="checkbox" data-layer="parkingMeters" id="layer-meters">
+                        <span>Parking Meters</span>
+                        <span class="feature-count" data-count="parkingMeters"></span>
+                    </label>
+                </div>
+
+                <div class="layer-toggle">
+                    <label>
+                        <input type="checkbox" data-layer="blueZones" id="layer-blue">
+                        <span>Accessible Parking</span>
+                        <span class="feature-count" data-count="blueZones"></span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Filters (will be populated dynamically) -->
+            <div id="filters-container" class="filters-section">
+                <!-- Filters will be added here by JavaScript -->
+            </div>
+
+            <!-- Data status -->
+            <div class="data-status">
+                <div id="stale-data-warning" class="stale-warning hidden">
+                    ⚠️ Using cached data (network unavailable)
+                </div>
+                <div class="update-info">
+                    <small>Last updated: <span id="last-update">--</span></small>
+                    <button id="refresh-data" class="btn-link">Refresh</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Recenter button (for GPS) -->
+    <button id="recenter-btn" class="recenter-btn hidden" aria-label="Return to my location">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <circle cx="12" cy="12" r="3" fill="currentColor"></circle>
+        </svg>
+    </button>
+
+    <!-- Loading overlay -->
+    <div id="loading-overlay" class="loading-overlay">
+        <div class="spinner"></div>
+        <p>Loading map...</p>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+            crossorigin=""></script>
+
+    <!-- Leaflet MarkerCluster JS -->
+    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+
+    <!-- App modules -->
+    <script type="module" src="src/main.js"></script>
+</body>
+</html>

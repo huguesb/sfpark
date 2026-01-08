@@ -1,0 +1,302 @@
+/**
+ * Data loader with dual caching (memory + localStorage)
+ * Fetches parking data from DataSF APIs with offline fallback support
+ */
+
+export class DataLoader {
+    constructor() {
+        this.memoryCache = new Map();
+        this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
+        this.STORAGE_PREFIX = 'sfpark_';
+        this.MAX_RETRIES = 3;
+        this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
+    }
+
+    /**
+     * Fetch data with caching and fallback
+     * @param {string} key Cache key
+     * @param {string} url API endpoint URL
+     * @returns {Promise<Object>} Fetched or cached data
+     */
+    async fetchWithCache(key, url) {
+        // 1. Check memory cache
+        const memoryData = this.getFromMemoryCache(key);
+        if (memoryData && !this.isExpired(memoryData.timestamp)) {
+            console.log(`Using memory cache for ${key}`);
+            return memoryData.data;
+        }
+
+        // 2. Check localStorage cache
+        const storageData = this.loadFromStorage(key);
+        if (storageData && !this.isExpired(storageData.timestamp)) {
+            console.log(`Using localStorage cache for ${key}`);
+            // Also store in memory for faster access
+            this.saveToMemoryCache(key, storageData.data, storageData.timestamp);
+            return storageData.data;
+        }
+
+        // 3. Fetch from network
+        try {
+            console.log(`Fetching ${key} from network...`);
+            const data = await this.fetchWithRetry(url);
+
+            // 4. Store in both caches
+            const timestamp = Date.now();
+            this.saveToMemoryCache(key, data, timestamp);
+            this.saveToStorage(key, data, timestamp);
+
+            return data;
+
+        } catch (error) {
+            console.error(`Failed to fetch ${key}:`, error);
+
+            // 5. Try to use stale cache as fallback
+            if (storageData) {
+                console.warn(`Using stale localStorage cache for ${key}`);
+                this.showStaleDataWarning();
+                return { ...storageData.data, isStale: true };
+            }
+
+            throw new Error(`Failed to load ${key} data: ${error.message}`);
+        }
+    }
+
+    /**
+     * Fetch with retry logic and exponential backoff
+     * @param {string} url URL to fetch
+     * @returns {Promise<Object>} Fetched data
+     */
+    async fetchWithRetry(url) {
+        let lastError;
+
+        for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
+            try {
+                const response = await this.fetchWithTimeout(url, 15000);
+
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+
+                const data = await response.json();
+                return data;
+
+            } catch (error) {
+                lastError = error;
+                console.warn(`Fetch attempt ${attempt + 1} failed:`, error.message);
+
+                // Wait before retrying (exponential backoff)
+                if (attempt < this.MAX_RETRIES - 1) {
+                    const delay = this.RETRY_DELAY * Math.pow(2, attempt);
+                    console.log(`Retrying in ${delay}ms...`);
+                    await this.sleep(delay);
+                }
+            }
+        }
+
+        throw lastError;
+    }
+
+    /**
+     * Fetch with timeout
+     * @param {string} url URL to fetch
+     * @param {number} timeout Timeout in milliseconds
+     * @returns {Promise<Response>} Fetch response
+     */
+    async fetchWithTimeout(url, timeout) {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeout);
+
+        try {
+            return await fetch(url, { signal: controller.signal });
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    }
+
+    /**
+     * Get data from memory cache
+     * @param {string} key Cache key
+     * @returns {Object|null} Cached data or null
+     */
+    getFromMemoryCache(key) {
+        return this.memoryCache.get(key) || null;
+    }
+
+    /**
+     * Save data to memory cache
+     * @param {string} key Cache key
+     * @param {Object} data Data to cache
+     * @param {number} timestamp Timestamp
+     */
+    saveToMemoryCache(key, data, timestamp) {
+        this.memoryCache.set(key, { data, timestamp });
+    }
+
+    /**
+     * Load data from localStorage
+     * @param {string} key Cache key
+     * @returns {Object|null} Cached data or null
+     */
+    loadFromStorage(key) {
+        try {
+            const item = localStorage.getItem(this.STORAGE_PREFIX + key);
+            if (!item) return null;
+
+            return JSON.parse(item);
+        } catch (error) {
+            console.error(`Failed to load from localStorage: ${error.message}`);
+            return null;
+        }
+    }
+
+    /**
+     * Save data to localStorage
+     * @param {string} key Cache key
+     * @param {Object} data Data to cache
+     * @param {number} timestamp Timestamp
+     */
+    saveToStorage(key, data, timestamp) {
+        try {
+            const item = JSON.stringify({ data, timestamp });
+            localStorage.setItem(this.STORAGE_PREFIX + key, item);
+        } catch (error) {
+            if (error.name === 'QuotaExceededError') {
+                console.warn('localStorage quota exceeded, clearing old cache...');
+                this.clearOldestCache();
+
+                // Retry once after clearing
+                try {
+                    const item = JSON.stringify({ data, timestamp });
+                    localStorage.setItem(this.STORAGE_PREFIX + key, item);
+                } catch (retryError) {
+                    console.error('Failed to save to localStorage after clearing:', retryError);
+                }
+            } else {
+                console.error('Failed to save to localStorage:', error);
+            }
+        }
+    }
+
+    /**
+     * Check if cached data is expired
+     * @param {number} timestamp Cache timestamp
+     * @returns {boolean} True if expired
+     */
+    isExpired(timestamp) {
+        return Date.now() - timestamp > this.CACHE_DURATION;
+    }
+
+    /**
+     * Clear oldest cache entry from localStorage
+     */
+    clearOldestCache() {
+        let oldestKey = null;
+        let oldestTime = Infinity;
+
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key && key.startsWith(this.STORAGE_PREFIX)) {
+                try {
+                    const item = JSON.parse(localStorage.getItem(key));
+                    if (item.timestamp < oldestTime) {
+                        oldestTime = item.timestamp;
+                        oldestKey = key;
+                    }
+                } catch (error) {
+                    // Invalid item, remove it
+                    localStorage.removeItem(key);
+                }
+            }
+        }
+
+        if (oldestKey) {
+            console.log(`Removing oldest cache entry: ${oldestKey}`);
+            localStorage.removeItem(oldestKey);
+        }
+    }
+
+    /**
+     * Clear all cached data
+     */
+    clearAllCache() {
+        // Clear memory cache
+        this.memoryCache.clear();
+
+        // Clear localStorage cache
+        const keysToRemove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (key && key.startsWith(this.STORAGE_PREFIX)) {
+                keysToRemove.push(key);
+            }
+        }
+
+        keysToRemove.forEach(key => localStorage.removeItem(key));
+        console.log(`Cleared ${keysToRemove.length} cache entries`);
+    }
+
+    /**
+     * Show stale data warning in UI
+     */
+    showStaleDataWarning() {
+        const warning = document.getElementById('stale-data-warning');
+        if (warning) {
+            warning.classList.remove('hidden');
+        }
+    }
+
+    /**
+     * Hide stale data warning in UI
+     */
+    hideStaleDataWarning() {
+        const warning = document.getElementById('stale-data-warning');
+        if (warning) {
+            warning.classList.add('hidden');
+        }
+    }
+
+    /**
+     * Sleep for specified milliseconds
+     * @param {number} ms Milliseconds to sleep
+     * @returns {Promise<void>}
+     */
+    sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    /**
+     * Fetch parking regulations data
+     * @returns {Promise<Object>} GeoJSON data
+     */
+    async fetchParkingRegulations() {
+        const url = 'https://data.sfgov.org/resource/qbyz-te2i.geojson?$limit=10000';
+        return this.fetchWithCache('parkingRegulations', url);
+    }
+
+    /**
+     * Fetch street sweeping data
+     * @returns {Promise<Object>} GeoJSON data
+     */
+    async fetchStreetSweeping() {
+        const url = 'https://data.sfgov.org/resource/yhqp-riqs.geojson?$limit=10000';
+        return this.fetchWithCache('streetSweeping', url);
+    }
+
+    /**
+     * Fetch parking meters data
+     * @returns {Promise<Object>} JSON data (will be converted to GeoJSON)
+     */
+    async fetchParkingMeters() {
+        const url = 'https://data.sfgov.org/resource/8vzz-qzz9.json?$limit=10000';
+        return this.fetchWithCache('parkingMeters', url);
+    }
+
+    /**
+     * Fetch blue zones data
+     * @returns {Promise<Object>} GeoJSON data
+     */
+    async fetchBlueZones() {
+        const url = 'https://data.sfgov.org/resource/7r4t-4yft.geojson?$limit=5000';
+        return this.fetchWithCache('blueZones', url);
+    }
+}

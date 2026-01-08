@@ -1,0 +1,28 @@
+{
+  "name": "sfpark",
+  "version": "0.1.0",
+  "description": "San Francisco parking data visualization web application",
+  "type": "module",
+  "scripts": {
+    "dev": "python -m http.server 8000",
+    "test": "vitest",
+    "test:ui": "vitest --ui",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "keywords": [
+    "sf",
+    "san-francisco",
+    "parking",
+    "mapping",
+    "leaflet"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "vitest": "^1.0.0",
+    "@vitest/ui": "^1.0.0",
+    "@playwright/test": "^1.40.0"
+  }
+}
