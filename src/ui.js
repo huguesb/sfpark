@@ -3,7 +3,7 @@
  * Manages search, layer toggles, filters, popups, and other UI elements
  */
 
-import { buildGeocodingURL } from './utils.js';
+import { buildGeocodingURL, extractUniqueValues } from './utils.js';
 
 export class UIController {
     constructor(map, layerManager, geolocation, dataLoader) {
@@ -11,6 +11,7 @@ export class UIController {
         this.layerManager = layerManager;
         this.geolocation = geolocation;
         this.dataLoader = dataLoader;
+        this.activeFilters = new Map(); // Track active filters per layer
 
         this.initializeEventListeners();
     }
@@ -71,11 +72,18 @@ export class UIController {
 
                 try {
                     await this.layerManager.toggleLayer(layerName, isChecked);
+
+                    // Generate filters for this layer if just enabled
+                    if (isChecked) {
+                        this.generateFiltersForLayer(layerName);
+                    } else {
+                        this.removeFiltersForLayer(layerName);
+                    }
                 } catch (error) {
                     console.error(`Failed to toggle ${layerName}:`, error);
                     // Revert checkbox state
                     e.target.checked = !isChecked;
-                    // TODO: Show error message to user
+                    this.showErrorNotification(`Failed to load ${layerName}`);
                 }
             });
         });
@@ -322,5 +330,317 @@ export class UIController {
         if (countEl) {
             countEl.textContent = `(${count.toLocaleString()})`;
         }
+    }
+
+    /**
+     * Generate filter controls for a layer
+     * @param {string} layerName Name of the layer
+     */
+    generateFiltersForLayer(layerName) {
+        const filtersContainer = document.getElementById('filters-container');
+        if (!filtersContainer) return;
+
+        // Get layer data
+        const layerData = this.layerManager.getLayerData(layerName);
+        if (!layerData || !layerData.features) return;
+
+        // Check if filters already exist for this layer
+        if (document.getElementById(`filter-${layerName}`)) {
+            return; // Already generated
+        }
+
+        // Create filter group
+        const filterGroup = document.createElement('div');
+        filterGroup.className = 'filter-group';
+        filterGroup.id = `filter-${layerName}`;
+
+        const title = document.createElement('h4');
+        title.textContent = this.getLayerDisplayName(layerName);
+        filterGroup.appendChild(title);
+
+        // Generate appropriate filters based on layer type
+        switch (layerName) {
+            case 'parkingRegulations':
+                this.generateRPPFilters(filterGroup, layerData);
+                break;
+
+            case 'streetSweeping':
+                this.generateSweepingFilters(filterGroup, layerData);
+                break;
+
+            case 'parkingMeters':
+                this.generateMeterFilters(filterGroup, layerData);
+                break;
+
+            case 'blueZones':
+                // Blue zones typically don't need filters
+                break;
+        }
+
+        // Add clear filters button
+        if (filterGroup.children.length > 1) {
+            const clearBtn = document.createElement('button');
+            clearBtn.textContent = 'Clear Filters';
+            clearBtn.className = 'btn-link';
+            clearBtn.onclick = () => this.clearFiltersForLayer(layerName);
+            filterGroup.appendChild(clearBtn);
+
+            filtersContainer.appendChild(filterGroup);
+        }
+    }
+
+    /**
+     * Generate filters for parking regulations
+     * @param {HTMLElement} container Container element
+     * @param {Object} layerData GeoJSON data
+     */
+    generateRPPFilters(container, layerData) {
+        // Extract unique RPP zones
+        const zones = extractUniqueValues(layerData, 'properties.rpp_zone')
+            .filter(z => z && z.trim() !== '');
+
+        if (zones.length > 0) {
+            const select = document.createElement('select');
+            select.id = 'filter-rpp-zone';
+            select.multiple = true;
+            select.size = Math.min(zones.length, 5);
+
+            zones.forEach(zone => {
+                const option = document.createElement('option');
+                option.value = zone;
+                option.textContent = `Zone ${zone}`;
+                select.appendChild(option);
+            });
+
+            select.addEventListener('change', () => {
+                this.applyLayerFilters('parkingRegulations');
+            });
+
+            const label = document.createElement('label');
+            label.textContent = 'RPP Zone:';
+            label.appendChild(select);
+            container.appendChild(label);
+        }
+    }
+
+    /**
+     * Generate filters for street sweeping
+     * @param {HTMLElement} container Container element
+     * @param {Object} layerData GeoJSON data
+     */
+    generateSweepingFilters(container, layerData) {
+        // Day of week filter
+        const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+        const checkboxContainer = document.createElement('div');
+        checkboxContainer.className = 'filter-checkboxes';
+
+        const dayLabel = document.createElement('div');
+        dayLabel.textContent = 'Days:';
+        dayLabel.style.fontWeight = 'bold';
+        dayLabel.style.marginBottom = '8px';
+        container.appendChild(dayLabel);
+
+        days.forEach(day => {
+            const label = document.createElement('label');
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.value = day;
+            checkbox.className = 'filter-sweeping-day';
+            checkbox.checked = true;
+
+            checkbox.addEventListener('change', () => {
+                this.applyLayerFilters('streetSweeping');
+            });
+
+            label.appendChild(checkbox);
+            label.appendChild(document.createTextNode(day));
+            checkboxContainer.appendChild(label);
+        });
+
+        container.appendChild(checkboxContainer);
+    }
+
+    /**
+     * Generate filters for parking meters
+     * @param {HTMLElement} container Container element
+     * @param {Object} layerData GeoJSON data
+     */
+    generateMeterFilters(container, layerData) {
+        // Extract unique cap colors
+        const colors = extractUniqueValues(layerData, 'properties.cap_color')
+            .filter(c => c && c.trim() !== '');
+
+        if (colors.length > 0) {
+            const select = document.createElement('select');
+            select.id = 'filter-meter-color';
+
+            const defaultOption = document.createElement('option');
+            defaultOption.value = '';
+            defaultOption.textContent = 'All colors';
+            select.appendChild(defaultOption);
+
+            colors.forEach(color => {
+                const option = document.createElement('option');
+                option.value = color;
+                option.textContent = color;
+                select.appendChild(option);
+            });
+
+            select.addEventListener('change', () => {
+                this.applyLayerFilters('parkingMeters');
+            });
+
+            const label = document.createElement('label');
+            label.textContent = 'Cap Color:';
+            label.appendChild(select);
+            container.appendChild(label);
+        }
+    }
+
+    /**
+     * Apply filters for a specific layer
+     * @param {string} layerName Name of the layer
+     */
+    applyLayerFilters(layerName) {
+        const filters = this.collectFiltersForLayer(layerName);
+        this.activeFilters.set(layerName, filters);
+        this.layerManager.applyFilters(layerName, filters);
+    }
+
+    /**
+     * Collect current filter values for a layer
+     * @param {string} layerName Name of the layer
+     * @returns {Object} Filter criteria
+     */
+    collectFiltersForLayer(layerName) {
+        const filters = {};
+
+        switch (layerName) {
+            case 'parkingRegulations': {
+                const zoneSelect = document.getElementById('filter-rpp-zone');
+                if (zoneSelect) {
+                    const selectedZones = Array.from(zoneSelect.selectedOptions)
+                        .map(opt => opt.value);
+                    if (selectedZones.length > 0) {
+                        filters.rpp_zone = selectedZones;
+                    }
+                }
+                break;
+            }
+
+            case 'streetSweeping': {
+                const dayCheckboxes = document.querySelectorAll('.filter-sweeping-day:checked');
+                const selectedDays = Array.from(dayCheckboxes).map(cb => cb.value);
+                if (selectedDays.length > 0 && selectedDays.length < 7) {
+                    filters.weekday = selectedDays;
+                }
+                break;
+            }
+
+            case 'parkingMeters': {
+                const colorSelect = document.getElementById('filter-meter-color');
+                if (colorSelect && colorSelect.value) {
+                    filters.cap_color = colorSelect.value;
+                }
+                break;
+            }
+        }
+
+        return filters;
+    }
+
+    /**
+     * Clear filters for a layer
+     * @param {string} layerName Name of the layer
+     */
+    clearFiltersForLayer(layerName) {
+        this.activeFilters.delete(layerName);
+        this.layerManager.clearFilters(layerName);
+
+        // Reset filter UI
+        switch (layerName) {
+            case 'parkingRegulations': {
+                const zoneSelect = document.getElementById('filter-rpp-zone');
+                if (zoneSelect) {
+                    zoneSelect.selectedIndex = -1;
+                }
+                break;
+            }
+
+            case 'streetSweeping': {
+                const dayCheckboxes = document.querySelectorAll('.filter-sweeping-day');
+                dayCheckboxes.forEach(cb => cb.checked = true);
+                break;
+            }
+
+            case 'parkingMeters': {
+                const colorSelect = document.getElementById('filter-meter-color');
+                if (colorSelect) {
+                    colorSelect.selectedIndex = 0;
+                }
+                break;
+            }
+        }
+    }
+
+    /**
+     * Remove filter controls for a layer
+     * @param {string} layerName Name of the layer
+     */
+    removeFiltersForLayer(layerName) {
+        const filterGroup = document.getElementById(`filter-${layerName}`);
+        if (filterGroup) {
+            filterGroup.remove();
+        }
+        this.activeFilters.delete(layerName);
+    }
+
+    /**
+     * Get display name for a layer
+     * @param {string} layerName Internal layer name
+     * @returns {string} Display name
+     */
+    getLayerDisplayName(layerName) {
+        const names = {
+            parkingRegulations: 'Parking Regulations',
+            streetSweeping: 'Street Cleaning',
+            parkingMeters: 'Parking Meters',
+            blueZones: 'Accessible Parking'
+        };
+        return names[layerName] || layerName;
+    }
+
+    /**
+     * Show error notification
+     * @param {string} message Error message
+     */
+    showErrorNotification(message) {
+        // Create notification element
+        const notification = document.createElement('div');
+        notification.className = 'error-notification';
+        notification.textContent = message;
+        notification.style.cssText = `
+            position: fixed;
+            top: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #f44336;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+            z-index: 10000;
+            animation: slideDown 0.3s ease;
+        `;
+
+        document.body.appendChild(notification);
+
+        // Remove after 3 seconds
+        setTimeout(() => {
+            notification.style.opacity = '0';
+            notification.style.transition = 'opacity 0.3s';
+            setTimeout(() => notification.remove(), 300);
+        }, 3000);
     }
 }

@@ -441,14 +441,24 @@ export class LayerManager {
                 continue;
             }
 
+            const propValue = props[key];
+
             // Handle array values (multi-select)
             if (Array.isArray(value)) {
-                if (value.length > 0 && !value.includes(props[key])) {
-                    return false;
+                if (value.length > 0) {
+                    // For weekday matching, check if day name starts with any of the filter values
+                    if (key === 'weekday' && propValue) {
+                        const matches = value.some(day =>
+                            propValue.toLowerCase().startsWith(day.toLowerCase().substring(0, 3))
+                        );
+                        if (!matches) return false;
+                    } else if (!value.includes(propValue)) {
+                        return false;
+                    }
                 }
             } else {
                 // Handle single value
-                if (props[key] !== value) {
+                if (propValue !== value) {
                     return false;
                 }
             }
