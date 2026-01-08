@@ -3,6 +3,8 @@
  * Manages search, layer toggles, filters, popups, and other UI elements
  */
 
+import { buildGeocodingURL } from './utils.js';
+
 export class UIController {
     constructor(map, layerManager, geolocation, dataLoader) {
         this.map = map;
@@ -119,13 +121,123 @@ export class UIController {
      * @param {string} query Search query
      */
     async performSearch(query) {
-        console.log(`Searching for: ${query}`);
+        const searchResults = document.getElementById('search-results');
+        if (!searchResults) return;
 
-        // TODO: Implement Nominatim geocoding
-        // - Build search URL with SF bounds
-        // - Fetch results
-        // - Display in search results dropdown
-        // - Handle result selection and navigation
+        try {
+            // Show loading state
+            searchResults.innerHTML = '<div class="search-result">Searching...</div>';
+            searchResults.classList.remove('hidden');
+
+            // Build URL with SF bounds
+            const url = buildGeocodingURL(query);
+
+            // Fetch results from Nominatim
+            const response = await fetch(url, {
+                headers: {
+                    'User-Agent': 'SF Park App (Educational)'
+                }
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+
+            const results = await response.json();
+
+            // Display results
+            this.displaySearchResults(results);
+
+        } catch (error) {
+            console.error('Search failed:', error);
+            searchResults.innerHTML = '<div class="search-result">Search failed. Please try again.</div>';
+        }
+    }
+
+    /**
+     * Display search results in dropdown
+     * @param {Array} results Array of Nominatim result objects
+     */
+    displaySearchResults(results) {
+        const searchResults = document.getElementById('search-results');
+        if (!searchResults) return;
+
+        if (!results || results.length === 0) {
+            searchResults.innerHTML = '<div class="search-result">No results found</div>';
+            return;
+        }
+
+        // Clear previous results
+        searchResults.innerHTML = '';
+
+        results.forEach(result => {
+            const resultEl = document.createElement('div');
+            resultEl.className = 'search-result';
+
+            const nameEl = document.createElement('div');
+            nameEl.className = 'search-result-name';
+            nameEl.textContent = result.display_name.split(',')[0];
+
+            const addressEl = document.createElement('div');
+            addressEl.className = 'search-result-address';
+            addressEl.textContent = result.display_name;
+
+            resultEl.appendChild(nameEl);
+            resultEl.appendChild(addressEl);
+
+            // Add click handler
+            resultEl.addEventListener('click', () => {
+                this.selectSearchResult(result);
+            });
+
+            searchResults.appendChild(resultEl);
+        });
+
+        searchResults.classList.remove('hidden');
+    }
+
+    /**
+     * Handle search result selection
+     * @param {Object} result Nominatim result object
+     */
+    selectSearchResult(result) {
+        const lat = parseFloat(result.lat);
+        const lng = parseFloat(result.lon);
+
+        // Navigate to location
+        this.map.setView([lat, lng], 17, {
+            animate: true,
+            duration: 0.5
+        });
+
+        // Add temporary marker
+        if (this.searchMarker) {
+            this.map.removeLayer(this.searchMarker);
+        }
+
+        this.searchMarker = L.marker([lat, lng], {
+            icon: L.divIcon({
+                className: 'search-marker',
+                html: '<div style="width: 30px; height: 30px; background: #f44336; border: 3px solid white; border-radius: 50%; box-shadow: 0 2px 8px rgba(0,0,0,0.3);"></div>',
+                iconSize: [36, 36],
+                iconAnchor: [18, 18]
+            })
+        }).addTo(this.map);
+
+        // Add popup
+        this.searchMarker.bindPopup(result.display_name).openPopup();
+
+        // Hide search results
+        const searchResults = document.getElementById('search-results');
+        if (searchResults) {
+            searchResults.classList.add('hidden');
+        }
+
+        // Clear search input
+        const searchInput = document.getElementById('search-input');
+        if (searchInput) {
+            searchInput.value = '';
+        }
     }
 
     /**
