@@ -279,15 +279,24 @@ export class LayerManager {
 
         // Add hover effect
         layer.on('mouseover', () => {
-            layer.setStyle({
-                weight: 4,
-                opacity: 1,
-                fillOpacity: 0.4
-            });
+            // Don't highlight filtered-out features
+            if (!layer._isFiltered) {
+                layer.setStyle({
+                    weight: 4,
+                    opacity: 1,
+                    fillOpacity: 0.4
+                });
+            }
         });
 
         layer.on('mouseout', () => {
-            layer.setStyle(this.getFeatureStyle(layerName, feature));
+            // Restore appropriate style based on filter state
+            const baseStyle = this.getFeatureStyle(layerName, feature);
+            if (layer._isFiltered) {
+                layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
+            } else {
+                layer.setStyle(baseStyle);
+            }
         });
     }
 
@@ -411,10 +420,17 @@ export class LayerManager {
                 const shouldShow = this.matchesFilters(layer.feature.properties, filters);
 
                 if (shouldShow) {
-                    layer.setStyle({ opacity: 0.7, fillOpacity: 0.2 });
+                    // Restore full original style for visible features
+                    const baseStyle = this.getFeatureStyle(layerName, layer.feature);
+                    layer.setStyle(baseStyle);
+                    layer._isFiltered = false;
                     visibleCount++;
                 } else {
-                    layer.setStyle({ opacity: 0, fillOpacity: 0 });
+                    // Hide filtered-out features by setting opacity to 0
+                    // Keep the base style but make it invisible
+                    const baseStyle = this.getFeatureStyle(layerName, layer.feature);
+                    layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
+                    layer._isFiltered = true;
                 }
             }
         });
@@ -441,13 +457,23 @@ export class LayerManager {
                 continue;
             }
 
-            const propValue = props[key];
+            // Get property value, handling different field name variations
+            let propValue = props[key];
+
+            // For weekday field, check alternative field names
+            if (key === 'weekday' && !propValue) {
+                propValue = props.WEEKDAY || props.day || props.DAY;
+            }
 
             // Handle array values (multi-select)
             if (Array.isArray(value)) {
                 if (value.length > 0) {
                     // For weekday matching, check if day name starts with any of the filter values
-                    if (key === 'weekday' && propValue) {
+                    if (key === 'weekday') {
+                        if (!propValue) {
+                            // No weekday data - filter out
+                            return false;
+                        }
                         const matches = value.some(day =>
                             propValue.toLowerCase().startsWith(day.toLowerCase().substring(0, 3))
                         );
@@ -502,6 +528,7 @@ export class LayerManager {
             if (layer.feature) {
                 const style = this.getFeatureStyle(layerName, layer.feature);
                 layer.setStyle(style);
+                layer._isFiltered = false;
                 totalCount++;
             }
         });
