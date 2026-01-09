@@ -25,7 +25,9 @@ export function initializeMap() {
         maxBoundsViscosity: 1.0,  // Hard boundary - can't drag outside
         minZoom: 11,              // Prevent zooming out too far
         maxZoom: 18,              // Maximum detail level
-        zoomControl: true         // Show zoom controls
+        zoomControl: true,        // Show zoom controls
+        preferCanvas: true,       // Use Canvas renderer for better performance with many features
+        renderer: L.canvas()      // Explicit Canvas renderer
     });
 
     // Add CartoDB Voyager tile layer (very minimal, streets and labels only, no building detail)

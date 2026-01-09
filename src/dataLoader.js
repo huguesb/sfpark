@@ -8,7 +8,7 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v4'; // Increment to invalidate old cache
+        this.CACHE_VERSION = 'v5'; // Increment to invalidate old cache
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
 
@@ -163,6 +163,89 @@ export class DataLoader {
     }
 
     /**
+     * Compress GeoJSON data by removing unnecessary fields and reducing coordinate precision
+     * @param {string} layerName Name of the layer
+     * @param {Object} data GeoJSON data
+     * @returns {Object} Compressed GeoJSON data
+     */
+    compressGeoJSON(layerName, data) {
+        if (!data || !data.features) return data;
+
+        // Define essential fields for each layer
+        const essentialFields = {
+            streetSweeping: ['weekday', 'street_name', 'streetname', 'fromhour', 'tohour', 'cnnrightleft'],
+            parkingRegulations: ['RPPAREA1', 'RPPAREA2', 'RPPAREA3', 'REGULATION', 'DAYS', 'HOURS', 'HRLIMIT', 'FROM_TIME', 'TO_TIME', 'EXCEPTIONS'],
+            blueZones: ['ADDRESS', 'SITEDETAIL', 'LEGEND', 'SPACELENGTH', 'STATUS_CODE'],
+            parkingMeters: ['street_name', 'rates', 'active_meter_flag', 'meter_type']
+        };
+
+        const fields = essentialFields[layerName];
+        if (!fields) return data; // No compression for unknown layers
+
+        const compressed = {
+            type: data.type,
+            features: data.features.map(feature => {
+                // Strip properties to only essential fields
+                const newProps = {};
+                fields.forEach(field => {
+                    if (feature.properties && feature.properties[field] !== undefined) {
+                        newProps[field] = feature.properties[field];
+                    }
+                });
+
+                // Reduce coordinate precision to save space (6 decimals ~= 0.1m precision)
+                let geometry = feature.geometry;
+                if (geometry && geometry.coordinates) {
+                    geometry = this.reduceCoordinatePrecision(geometry);
+                }
+
+                return {
+                    type: feature.type,
+                    geometry: geometry,
+                    properties: newProps
+                };
+            })
+        };
+
+        const originalSize = JSON.stringify(data).length;
+        const compressedSize = JSON.stringify(compressed).length;
+        const reduction = ((1 - compressedSize / originalSize) * 100).toFixed(1);
+        console.log(`Compressed ${layerName}: ${(originalSize/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (${reduction}% reduction)`);
+
+        return compressed;
+    }
+
+    /**
+     * Reduce coordinate precision to save space
+     * @param {Object} geometry GeoJSON geometry
+     * @returns {Object} Geometry with reduced precision
+     */
+    reduceCoordinatePrecision(geometry) {
+        const round = (num) => Math.round(num * 1000000) / 1000000; // 6 decimal places
+
+        if (geometry.type === 'Point') {
+            return {
+                type: geometry.type,
+                coordinates: [round(geometry.coordinates[0]), round(geometry.coordinates[1])]
+            };
+        } else if (geometry.type === 'LineString') {
+            return {
+                type: geometry.type,
+                coordinates: geometry.coordinates.map(coord => [round(coord[0]), round(coord[1])])
+            };
+        } else if (geometry.type === 'Polygon') {
+            return {
+                type: geometry.type,
+                coordinates: geometry.coordinates.map(ring =>
+                    ring.map(coord => [round(coord[0]), round(coord[1])])
+                )
+            };
+        }
+
+        return geometry;
+    }
+
+    /**
      * Save data to localStorage
      * @param {string} key Cache key
      * @param {Object} data Data to cache
@@ -170,20 +253,15 @@ export class DataLoader {
      */
     saveToStorage(key, data, timestamp) {
         try {
-            const item = JSON.stringify({ data, timestamp });
+            // Compress data before storing
+            const compressedData = this.compressGeoJSON(key, data);
+            const item = JSON.stringify({ data: compressedData, timestamp });
             localStorage.setItem(this.getVersionedKey(key), item);
         } catch (error) {
             if (error.name === 'QuotaExceededError') {
-                console.warn('localStorage quota exceeded, clearing old cache...');
-                this.clearOldestCache();
-
-                // Retry once after clearing
-                try {
-                    const item = JSON.stringify({ data, timestamp });
-                    localStorage.setItem(this.STORAGE_PREFIX + key, item);
-                } catch (retryError) {
-                    console.error('Failed to save to localStorage after clearing:', retryError);
-                }
+                console.warn('localStorage quota exceeded, using memory cache only');
+                // Don't retry - just keep data in memory cache
+                // This gracefully degrades to memory-only cache
             } else {
                 console.error('Failed to save to localStorage:', error);
             }

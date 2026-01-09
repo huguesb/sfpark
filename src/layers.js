@@ -108,6 +108,43 @@ export class LayerManager {
     }
 
     /**
+     * Filter features to only those within map bounds (with buffer)
+     * @param {Object} data GeoJSON data
+     * @param {L.LatLngBounds} bounds Map bounds
+     * @param {number} bufferFactor Buffer multiplier (1.5 = 50% extra on each side)
+     * @returns {Object} Filtered GeoJSON
+     */
+    filterByViewport(data, bounds, bufferFactor = 2.0) {
+        if (!data || !data.features || !bounds) return data;
+
+        // Expand bounds by buffer factor
+        const latDiff = bounds.getNorth() - bounds.getSouth();
+        const lngDiff = bounds.getEast() - bounds.getWest();
+        const bufferedBounds = L.latLngBounds(
+            [bounds.getSouth() - latDiff * bufferFactor, bounds.getWest() - lngDiff * bufferFactor],
+            [bounds.getNorth() + latDiff * bufferFactor, bounds.getEast() + lngDiff * bufferFactor]
+        );
+
+        const filtered = data.features.filter(feature => {
+            if (!feature.geometry || !feature.geometry.coordinates) return false;
+
+            const coords = feature.geometry.coordinates;
+            if (feature.geometry.type === 'Point') {
+                return bufferedBounds.contains([coords[1], coords[0]]);
+            } else if (feature.geometry.type === 'LineString') {
+                // Check if any point of the line is within bounds
+                return coords.some(coord => bufferedBounds.contains([coord[1], coord[0]]));
+            }
+            return true; // Include other geometry types
+        });
+
+        return {
+            type: data.type,
+            features: filtered
+        };
+    }
+
+    /**
      * Create Leaflet layer group for data
      * @param {string} layerName Name of the layer
      * @param {Object} data GeoJSON data
@@ -119,15 +156,23 @@ export class LayerManager {
             return this.createMetersLayer(data);
         }
 
-        // For street sweeping, transform coordinates to show both sides as parallel lines
+        // For large datasets, only render features in viewport
         let processedData = data;
-        if (layerName === 'streetSweeping' && data.features) {
-            console.log(`Offsetting ${data.features.length} street sweeping features...`);
+        if (layerName === 'streetSweeping' && data.features && data.features.length > 10000) {
+            const bounds = this.map.getBounds();
+            const originalCount = data.features.length;
+            processedData = this.filterByViewport(data, bounds);
+            console.log(`Viewport filtering: ${originalCount} → ${processedData.features.length} features (${((processedData.features.length/originalCount)*100).toFixed(1)}%)`);
+        }
+
+        // For street sweeping, transform coordinates to show both sides as parallel lines
+        if (layerName === 'streetSweeping' && processedData.features) {
+            console.log(`Offsetting ${processedData.features.length} street sweeping features...`);
             let offsetCount = 0;
             let skippedCount = 0;
             processedData = {
-                ...data,
-                features: data.features
+                ...processedData,
+                features: processedData.features
                     .filter(feature => {
                         // Skip features with null or missing geometry
                         if (!feature.geometry || !feature.geometry.type) {
