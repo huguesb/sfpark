@@ -28,10 +28,17 @@ export function initializeMap() {
         zoomControl: true         // Show zoom controls
     });
 
-    // Add CartoDB Positron tile layer (minimal, streets-only style)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+    // Add CartoDB Voyager tile layer (very minimal, streets and labels only, no building detail)
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png', {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-        bounds: SF_BOUNDS,  // Only load tiles within SF bounds
+        bounds: SF_BOUNDS,
+        maxZoom: 19,
+        subdomains: 'abcd'
+    }).addTo(map);
+
+    // Add just the street labels on top
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png', {
+        bounds: SF_BOUNDS,
         maxZoom: 19,
         subdomains: 'abcd'
     }).addTo(map);
