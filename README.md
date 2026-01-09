@@ -1,3 +1,4 @@
+
 # SF Park - San Francisco Parking Data Visualization
 
 A lightweight, client-side web application to visualize San Francisco street parking data including permit zones, street cleaning schedules, time limits, and parking meters.
