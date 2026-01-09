@@ -109,14 +109,38 @@ export class LayerManager {
             return this.createMetersLayer(data);
         }
 
-        // For street sweeping, offset lines based on side to show both sides of street
-        const coordsToLatLngs = (layerName === 'streetSweeping')
-            ? (coords, type, feature) => this.offsetLineForSide(coords, feature)
-            : undefined;
+        // For street sweeping, transform coordinates to show both sides as parallel lines
+        let processedData = data;
+        if (layerName === 'streetSweeping' && data.features) {
+            console.log(`Offsetting ${data.features.length} street sweeping features...`);
+            let offsetCount = 0;
+            processedData = {
+                ...data,
+                features: data.features.map(feature => {
+                    if (feature.geometry.type === 'LineString') {
+                        const offsetCoords = this.offsetLineForSide(
+                            feature.geometry.coordinates,
+                            feature
+                        );
+                        // Check if coordinates actually changed
+                        const hasOffset = offsetCoords[0][0] !== feature.geometry.coordinates[0][0];
+                        if (hasOffset) offsetCount++;
+                        return {
+                            ...feature,
+                            geometry: {
+                                ...feature.geometry,
+                                coordinates: offsetCoords
+                            }
+                        };
+                    }
+                    return feature;
+                })
+            };
+            console.log(`✓ Offset ${offsetCount} features (${(offsetCount/data.features.length*100).toFixed(1)}%)`);
+        }
 
         // Create GeoJSON layer with styling
-        const geoJsonLayer = L.geoJSON(data, {
-            coordsToLatLngs: coordsToLatLngs,
+        const geoJsonLayer = L.geoJSON(processedData, {
             style: (feature) => this.getFeatureStyle(layerName, feature),
             pointToLayer: (feature, latlng) => {
                 return L.circleMarker(latlng, this.getPointStyle(layerName, feature));
@@ -127,8 +151,8 @@ export class LayerManager {
         });
 
         // Update feature count in UI
-        if (data.features) {
-            this.updateFeatureCount(layerName, data.features.length);
+        if (processedData.features) {
+            this.updateFeatureCount(layerName, processedData.features.length);
         }
 
         return geoJsonLayer;
@@ -138,21 +162,22 @@ export class LayerManager {
      * Offset line coordinates to show both sides of street as parallel lines
      * @param {Array} coords GeoJSON coordinate array [[lng, lat], ...]
      * @param {Object} feature GeoJSON feature
-     * @returns {Array<L.LatLng>} Leaflet LatLng array
+     * @returns {Array} GeoJSON coordinate array [[lng, lat], ...]
      */
     offsetLineForSide(coords, feature) {
         const side = feature.properties.cnnrightleft; // 'L' or 'R'
         const offsetMeters = 3; // 3 meters offset from centerline
 
-        const latLngs = coords.map(coord => L.latLng(coord[1], coord[0]));
-
         // If no side info or only 1 point, return as-is
-        if (!side || latLngs.length < 2) {
-            return latLngs;
+        if (!side || coords.length < 2) {
+            return coords;
         }
 
-        // Offset each segment perpendicular to its direction
-        const offsetLatLngs = [];
+        // Convert to LatLng for calculations
+        const latLngs = coords.map(coord => L.latLng(coord[1], coord[0]));
+
+        // Offset each point perpendicular to its direction
+        const offsetCoords = [];
 
         for (let i = 0; i < latLngs.length; i++) {
             const current = latLngs[i];
@@ -177,10 +202,12 @@ export class LayerManager {
 
             // Calculate offset point
             const offsetPoint = this.destinationPoint(current, offsetMeters, perpBearing);
-            offsetLatLngs.push(offsetPoint);
+
+            // Convert back to GeoJSON format [lng, lat]
+            offsetCoords.push([offsetPoint.lng, offsetPoint.lat]);
         }
 
-        return offsetLatLngs;
+        return offsetCoords;
     }
 
     /**

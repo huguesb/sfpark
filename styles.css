@@ -254,6 +254,24 @@ body {
     cursor: pointer;
 }
 
+.layer-toggle input[type="checkbox"]:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.layer-toggle input[type="checkbox"]:disabled ~ span {
+    opacity: 0.5;
+    color: var(--text-secondary);
+}
+
+.layer-toggle label:has(input:disabled) {
+    cursor: not-allowed;
+}
+
+.layer-toggle label:has(input:disabled):hover {
+    background-color: transparent;
+}
+
 .layer-toggle span {
     flex: 1;
     font-size: 15px;

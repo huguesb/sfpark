@@ -269,6 +269,7 @@ export class DataLoader {
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchParkingRegulations() {
+        // Total: ~7,783 records
         const url = 'https://data.sfgov.org/resource/qbyz-te2i.geojson?$limit=10000';
         return this.fetchWithCache('parkingRegulations', url);
     }
@@ -278,7 +279,8 @@ export class DataLoader {
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchStreetSweeping() {
-        const url = 'https://data.sfgov.org/resource/yhqp-riqs.geojson?$limit=10000';
+        // Total: ~37,878 records - need higher limit!
+        const url = 'https://data.sfgov.org/resource/yhqp-riqs.geojson?$limit=50000';
         return this.fetchWithCache('streetSweeping', url);
     }
 
@@ -287,7 +289,8 @@ export class DataLoader {
      * @returns {Promise<Object>} JSON data (will be converted to GeoJSON)
      */
     async fetchParkingMeters() {
-        const url = 'https://data.sfgov.org/resource/8vzz-qzz9.json?$limit=10000';
+        // Total: ~38,356 records - need higher limit!
+        const url = 'https://data.sfgov.org/resource/8vzz-qzz9.json?$limit=50000';
         return this.fetchWithCache('parkingMeters', url);
     }
 
@@ -298,5 +301,36 @@ export class DataLoader {
     async fetchBlueZones() {
         const url = 'https://data.sfgov.org/resource/7r4t-4yft.geojson?$limit=5000';
         return this.fetchWithCache('blueZones', url);
+    }
+
+    /**
+     * Prefetch all data layers in the background
+     * Call this on page load to have data ready when user enables layers
+     * @param {Function} onLayerReady Optional callback when each layer is ready (layerName) => void
+     */
+    async prefetchAllLayers(onLayerReady = null) {
+        console.log('Prefetching data layers in background...');
+
+        // Fire all requests in parallel (non-blocking)
+        const layers = [
+            { name: 'streetSweeping', fetch: () => this.fetchStreetSweeping() },
+            { name: 'parkingRegulations', fetch: () => this.fetchParkingRegulations() },
+            { name: 'parkingMeters', fetch: () => this.fetchParkingMeters() },
+            { name: 'blueZones', fetch: () => this.fetchBlueZones() }
+        ];
+
+        const promises = layers.map(({ name, fetch }) =>
+            fetch().then(() => {
+                console.log(`✓ ${name} prefetched`);
+                if (onLayerReady) {
+                    onLayerReady(name);
+                }
+            })
+        );
+
+        // Don't wait for completion - let them load in background
+        Promise.all(promises)
+            .then(() => console.log('✓ All data layers prefetched'))
+            .catch(error => console.warn('Some prefetch requests failed:', error));
     }
 }

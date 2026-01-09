@@ -23,6 +23,9 @@ export class UIController {
         // Panel toggle for mobile
         this.initializePanelToggle();
 
+        // Disable all layer checkboxes initially (enabled when data loads)
+        this.disableAllLayerCheckboxes();
+
         // Layer toggles
         this.initializeLayerToggles();
 
@@ -87,6 +90,44 @@ export class UIController {
                 }
             });
         });
+    }
+
+    /**
+     * Disable all layer checkboxes (during data loading)
+     */
+    disableAllLayerCheckboxes() {
+        const checkboxes = document.querySelectorAll('[data-layer]');
+        checkboxes.forEach(checkbox => {
+            checkbox.disabled = true;
+            // Store original checked state for later sync
+            checkbox.dataset.pendingState = checkbox.checked ? 'true' : 'false';
+        });
+    }
+
+    /**
+     * Enable a specific layer checkbox when its data is loaded
+     * @param {string} layerName Name of the layer
+     */
+    enableLayerCheckbox(layerName) {
+        const checkbox = document.querySelector(`[data-layer="${layerName}"]`);
+        if (checkbox) {
+            checkbox.disabled = false;
+            console.log(`✓ ${layerName} checkbox enabled`);
+
+            // Check if checkbox was checked before (browser state persistence)
+            // and sync with actual layer state
+            const wasPreviouslyChecked = checkbox.dataset.pendingState === 'true';
+            if (wasPreviouslyChecked && checkbox.checked) {
+                console.log(`Syncing persisted state for ${layerName} - enabling layer`);
+                // Trigger the layer to actually show
+                this.layerManager.toggleLayer(layerName, true)
+                    .then(() => this.generateFiltersForLayer(layerName))
+                    .catch(error => {
+                        console.error(`Failed to sync ${layerName}:`, error);
+                        checkbox.checked = false;
+                    });
+            }
+        }
     }
 
     /**

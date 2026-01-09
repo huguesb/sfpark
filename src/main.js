@@ -29,20 +29,21 @@ async function init() {
         app.map = initializeMap();
         console.log('Map initialized');
 
-        // Initialize geolocation
-        app.geolocation = new GeolocationController(app.map);
-        const userLocation = await app.geolocation.requestLocation();
-
-        if (userLocation) {
-            console.log('User location detected:', userLocation);
-            app.geolocation.startWatching();
-        } else {
-            console.log('Using default SF center location');
-        }
-
         // Initialize data loader
         app.dataLoader = new DataLoader();
         console.log('Data loader initialized');
+
+        // Initialize geolocation (disabled to avoid annoying prompt)
+        app.geolocation = new GeolocationController(app.map);
+        // Skip automatic location request - user can manually request via UI button
+        // const userLocation = await app.geolocation.requestLocation();
+        // if (userLocation) {
+        //     console.log('User location detected:', userLocation);
+        //     app.geolocation.startWatching();
+        // } else {
+        //     console.log('Using default SF center location');
+        // }
+        console.log('Using default SF center location');
 
         // Initialize layer manager
         app.layerManager = new LayerManager(app.map, app.dataLoader);
@@ -56,6 +57,12 @@ async function init() {
             app.dataLoader
         );
         console.log('UI controller initialized');
+
+        // Start prefetching data in background (non-blocking)
+        // Pass callback to enable checkboxes as data loads
+        app.dataLoader.prefetchAllLayers((layerName) => {
+            app.uiController.enableLayerCheckbox(layerName);
+        });
 
         // Set up network status monitoring
         setupNetworkMonitoring();
