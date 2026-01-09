@@ -19,7 +19,7 @@ echo "Deploying SF Park to: $DEST"
 mkdir -p "$DEST"
 
 # Copy static website files
-cp -r index.html "$DEST/"
+cp -r *.html "$DEST/"
 cp -r src "$DEST/"
 cp -r styles.css "$DEST/"
 
