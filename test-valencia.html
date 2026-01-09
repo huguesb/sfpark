@@ -102,8 +102,13 @@
                 <li><strong>East side (right)</strong>: Cleaned on Tuesday & Thursday</li>
                 <li><strong>West side (left)</strong>: Cleaned on Monday, Wednesday & Friday</li>
                 <li>Each colored line represents ONE day's cleaning schedule</li>
-                <li>Filter to a single day to see only one side of the street</li>
+                <li>Lines are offset 3 meters from the street centerline to show both sides as parallel lines</li>
+                <li>Filter to a single day to see how schedules vary by side</li>
             </ul>
+            <strong>The Problem This Solves:</strong>
+            <p>SF's street sweeping data uses the street centerline (same coordinates) for both sides.
+            Without offsetting, opposite sides would be drawn on top of each other, making it impossible
+            to see that they have different schedules.</p>
         </div>
         <div id="stats"></div>
     </div>
@@ -150,6 +155,74 @@
             }
         }
 
+        function offsetLineForSide(coords, side) {
+            const offsetMeters = 3; // 3 meters from centerline
+
+            if (!side || coords.length < 2) return coords;
+
+            const offsetCoords = [];
+
+            for (let i = 0; i < coords.length; i++) {
+                const current = L.latLng(coords[i][1], coords[i][0]);
+
+                // Calculate bearing for perpendicular offset
+                let bearing;
+                if (i === 0) {
+                    const next = L.latLng(coords[i + 1][1], coords[i + 1][0]);
+                    bearing = calculateBearing(current, next);
+                } else if (i === coords.length - 1) {
+                    const prev = L.latLng(coords[i - 1][1], coords[i - 1][0]);
+                    bearing = calculateBearing(prev, current);
+                } else {
+                    const prev = L.latLng(coords[i - 1][1], coords[i - 1][0]);
+                    const next = L.latLng(coords[i + 1][1], coords[i + 1][0]);
+                    const b1 = calculateBearing(prev, current);
+                    const b2 = calculateBearing(current, next);
+                    bearing = (b1 + b2) / 2;
+                }
+
+                // Perpendicular bearing
+                const perpBearing = bearing + (side === 'R' ? 90 : -90);
+
+                // Calculate offset point
+                const offset = destinationPoint(current, offsetMeters, perpBearing);
+                offsetCoords.push([offset.lng, offset.lat]);
+            }
+
+            return offsetCoords;
+        }
+
+        function calculateBearing(from, to) {
+            const lat1 = from.lat * Math.PI / 180;
+            const lat2 = to.lat * Math.PI / 180;
+            const dLng = (to.lng - from.lng) * Math.PI / 180;
+
+            const y = Math.sin(dLng) * Math.cos(lat2);
+            const x = Math.cos(lat1) * Math.sin(lat2) -
+                      Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+
+            return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+        }
+
+        function destinationPoint(point, distanceMeters, bearing) {
+            const earthRadius = 6371000;
+            const lat1 = point.lat * Math.PI / 180;
+            const lng1 = point.lng * Math.PI / 180;
+            const bearingRad = bearing * Math.PI / 180;
+
+            const lat2 = Math.asin(
+                Math.sin(lat1) * Math.cos(distanceMeters / earthRadius) +
+                Math.cos(lat1) * Math.sin(distanceMeters / earthRadius) * Math.cos(bearingRad)
+            );
+
+            const lng2 = lng1 + Math.atan2(
+                Math.sin(bearingRad) * Math.sin(distanceMeters / earthRadius) * Math.cos(lat1),
+                Math.cos(distanceMeters / earthRadius) - Math.sin(lat1) * Math.sin(lat2)
+            );
+
+            return L.latLng(lat2 * 180 / Math.PI, lng2 * 180 / Math.PI);
+        }
+
         function displayFeatures(features) {
             layerGroup.clearLayers();
 
@@ -160,6 +233,7 @@
                 const props = feature.properties;
                 const weekday = props.weekday;
                 const blockside = props.blockside || 'Unknown';
+                const cnnrightleft = props.cnnrightleft;
                 const day = weekday ? weekday.substring(0, 3) : 'Unknown';
                 const color = dayColors[day] || '#888888';
 
@@ -167,7 +241,21 @@
                 dayCounts[weekday] = (dayCounts[weekday] || 0) + 1;
                 sideCounts[blockside] = (sideCounts[blockside] || 0) + 1;
 
-                const layer = L.geoJSON(feature, {
+                // Offset coordinates based on side
+                const originalCoords = feature.geometry.coordinates;
+                const offsetCoords = offsetLineForSide(originalCoords, cnnrightleft);
+
+                // Create offset feature
+                const offsetFeature = {
+                    type: 'Feature',
+                    geometry: {
+                        type: 'LineString',
+                        coordinates: offsetCoords
+                    },
+                    properties: props
+                };
+
+                const layer = L.geoJSON(offsetFeature, {
                     style: {
                         color: color,
                         weight: 4,
@@ -177,7 +265,7 @@
 
                 layer.bindPopup(`
                     <strong>Valencia Street</strong><br>
-                    Side: ${blockside}<br>
+                    Side: ${blockside} (${cnnrightleft})<br>
                     Day: ${weekday}<br>
                     Time: ${props.fromhour}:00 - ${props.tohour}:00<br>
                     Segment: ${props.cnn}

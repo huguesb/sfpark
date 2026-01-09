@@ -109,8 +109,14 @@ export class LayerManager {
             return this.createMetersLayer(data);
         }
 
+        // For street sweeping, offset lines based on side to show both sides of street
+        const coordsToLatLngs = (layerName === 'streetSweeping')
+            ? (coords, type, feature) => this.offsetLineForSide(coords, feature)
+            : undefined;
+
         // Create GeoJSON layer with styling
         const geoJsonLayer = L.geoJSON(data, {
+            coordsToLatLngs: coordsToLatLngs,
             style: (feature) => this.getFeatureStyle(layerName, feature),
             pointToLayer: (feature, latlng) => {
                 return L.circleMarker(latlng, this.getPointStyle(layerName, feature));
@@ -126,6 +132,100 @@ export class LayerManager {
         }
 
         return geoJsonLayer;
+    }
+
+    /**
+     * Offset line coordinates to show both sides of street as parallel lines
+     * @param {Array} coords GeoJSON coordinate array [[lng, lat], ...]
+     * @param {Object} feature GeoJSON feature
+     * @returns {Array<L.LatLng>} Leaflet LatLng array
+     */
+    offsetLineForSide(coords, feature) {
+        const side = feature.properties.cnnrightleft; // 'L' or 'R'
+        const offsetMeters = 3; // 3 meters offset from centerline
+
+        const latLngs = coords.map(coord => L.latLng(coord[1], coord[0]));
+
+        // If no side info or only 1 point, return as-is
+        if (!side || latLngs.length < 2) {
+            return latLngs;
+        }
+
+        // Offset each segment perpendicular to its direction
+        const offsetLatLngs = [];
+
+        for (let i = 0; i < latLngs.length; i++) {
+            const current = latLngs[i];
+
+            // Calculate perpendicular offset direction
+            let bearing;
+            if (i === 0) {
+                // First point: use direction to next point
+                bearing = this.calculateBearing(current, latLngs[i + 1]);
+            } else if (i === latLngs.length - 1) {
+                // Last point: use direction from previous point
+                bearing = this.calculateBearing(latLngs[i - 1], current);
+            } else {
+                // Middle point: average of directions
+                const bearing1 = this.calculateBearing(latLngs[i - 1], current);
+                const bearing2 = this.calculateBearing(current, latLngs[i + 1]);
+                bearing = (bearing1 + bearing2) / 2;
+            }
+
+            // Perpendicular bearing (90 degrees right for 'R', left for 'L')
+            const perpBearing = bearing + (side === 'R' ? 90 : -90);
+
+            // Calculate offset point
+            const offsetPoint = this.destinationPoint(current, offsetMeters, perpBearing);
+            offsetLatLngs.push(offsetPoint);
+        }
+
+        return offsetLatLngs;
+    }
+
+    /**
+     * Calculate bearing between two points (in degrees)
+     * @param {L.LatLng} from Starting point
+     * @param {L.LatLng} to Ending point
+     * @returns {number} Bearing in degrees
+     */
+    calculateBearing(from, to) {
+        const lat1 = from.lat * Math.PI / 180;
+        const lat2 = to.lat * Math.PI / 180;
+        const dLng = (to.lng - from.lng) * Math.PI / 180;
+
+        const y = Math.sin(dLng) * Math.cos(lat2);
+        const x = Math.cos(lat1) * Math.sin(lat2) -
+                  Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+
+        const bearing = Math.atan2(y, x) * 180 / Math.PI;
+        return (bearing + 360) % 360;
+    }
+
+    /**
+     * Calculate destination point given distance and bearing
+     * @param {L.LatLng} point Starting point
+     * @param {number} distanceMeters Distance in meters
+     * @param {number} bearing Bearing in degrees
+     * @returns {L.LatLng} Destination point
+     */
+    destinationPoint(point, distanceMeters, bearing) {
+        const earthRadius = 6371000; // meters
+        const lat1 = point.lat * Math.PI / 180;
+        const lng1 = point.lng * Math.PI / 180;
+        const bearingRad = bearing * Math.PI / 180;
+
+        const lat2 = Math.asin(
+            Math.sin(lat1) * Math.cos(distanceMeters / earthRadius) +
+            Math.cos(lat1) * Math.sin(distanceMeters / earthRadius) * Math.cos(bearingRad)
+        );
+
+        const lng2 = lng1 + Math.atan2(
+            Math.sin(bearingRad) * Math.sin(distanceMeters / earthRadius) * Math.cos(lat1),
+            Math.cos(distanceMeters / earthRadius) - Math.sin(lat1) * Math.sin(lat2)
+        );
+
+        return L.latLng(lat2 * 180 / Math.PI, lng2 * 180 / Math.PI);
     }
 
     /**
