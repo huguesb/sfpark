@@ -454,7 +454,7 @@ export class LayerManager {
      */
     getRPPZoneColor(props) {
         // SF has many RPP zones (A-Z and combinations)
-        // Assign colors based on primary zone (RPPAREA1)
+        // Assign colors based on primary zone
         const zoneColors = {
             'A': '#e6194B',      // Red
             'B': '#f58231',      // Orange
@@ -484,8 +484,8 @@ export class LayerManager {
             'Z': '#ff6347'       // Tomato
         };
 
-        // Get primary RPP zone from RPPAREA1
-        const zone = props.RPPAREA1?.trim();
+        // Get zone from aggregated data (zone) or raw data (RPPAREA1)
+        const zone = (props.zone || props.RPPAREA1)?.trim();
         if (zone && zoneColors[zone]) {
             return zoneColors[zone];
         }
@@ -573,16 +573,13 @@ export class LayerManager {
      * @returns {string} HTML content
      */
     createRegulationsPopup(props) {
-        // Build RPP zones list
-        const rppZones = [];
-        if (props.RPPAREA1 && props.RPPAREA1.trim()) rppZones.push(props.RPPAREA1.trim());
-        if (props.RPPAREA2 && props.RPPAREA2.trim()) rppZones.push(props.RPPAREA2.trim());
-        if (props.RPPAREA3 && props.RPPAREA3.trim()) rppZones.push(props.RPPAREA3.trim());
+        // Use zone field (aggregated) or build from RPPAREA fields (raw data)
+        const zoneName = props.zone || props.RPPAREA1?.trim();
 
         return `
             <div class="popup-content">
-                <h3>Residential Parking Permit Zone</h3>
-                ${rppZones.length ? `<p><strong>RPP Zone:</strong> ${rppZones.join(', ')}</p>` : ''}
+                <h3>Residential Parking Permit Zone ${zoneName || ''}</h3>
+                ${props.segmentCount ? `<p><strong>Street Segments:</strong> ${props.segmentCount}</p>` : ''}
                 ${props.REGULATION ? `<p><strong>Regulation:</strong> ${props.REGULATION}</p>` : ''}
                 ${props.HRLIMIT ? `<p><strong>Time Limit:</strong> ${props.HRLIMIT} hour${props.HRLIMIT > 1 ? 's' : ''}</p>` : ''}
                 ${props.FROM_TIME && props.TO_TIME ? `<p><strong>Hours:</strong> ${props.FROM_TIME} - ${props.TO_TIME}</p>` : ''}

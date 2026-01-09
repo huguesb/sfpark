@@ -8,7 +8,7 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v7'; // Increment to invalidate old cache
+        this.CACHE_VERSION = 'v9'; // Increment to invalidate old cache
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
 
@@ -393,18 +393,169 @@ export class DataLoader {
      */
     async fetchParkingRegulations() {
         // SFMTA ArcGIS REST API - time-limited parking with RPP exemptions
-        // Note: Full dataset is ~6,400 features (5.9 MB), we fetch subset for performance
+        // Full dataset: ~6,400 features, aggregate into zone bounding boxes
         // Using memory-only caching due to size (no localStorage)
         const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query';
 
-        // Build URL manually to avoid URLSearchParams encoding issues with complex WHERE clause
+        // Build URL manually to avoid URLSearchParams encoding issues
         const url = `${baseUrl}?` +
-            `where=1=1&` +  // Simplified: get all records (most have RPP zones anyway)
+            `where=1=1&` +
             `outFields=OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS&` +
             `f=geojson&` +
-            `resultRecordCount=3000`;
+            `resultRecordCount=10000`;  // Get all features
 
-        return this.fetchWithCache('parkingRegulations', url);
+        const rawData = await this.fetchWithCache('parkingRegulations', url);
+
+        // Aggregate street segments into zone bounding boxes
+        return this.aggregateRPPZones(rawData);
+    }
+
+    /**
+     * Aggregate RPP street segments into zone convex hull polygons
+     * @param {Object} data Raw GeoJSON with street segments
+     * @returns {Object} GeoJSON with zone polygons
+     */
+    aggregateRPPZones(data) {
+        if (!data || !data.features) return data;
+
+        console.log(`Aggregating ${data.features.length} RPP segments into zones...`);
+
+        // Group features by ALL RPP zones (not just primary)
+        // A street can be in multiple zones, so we create overlapping polygons
+        const zones = new Map();
+
+        for (const feature of data.features) {
+            const props = feature.properties;
+
+            // Collect all zones for this feature
+            const featureZones = [];
+            for (const field of ['RPPAREA1', 'RPPAREA2', 'RPPAREA3']) {
+                const zone = props?.[field]?.trim();
+                if (zone && zone !== ' ' && zone !== 'None') {
+                    featureZones.push(zone);
+                }
+            }
+
+            // Add this feature to all its zones
+            for (const zone of featureZones) {
+                if (!zones.has(zone)) {
+                    zones.set(zone, {
+                        points: [],
+                        props: {
+                            RPPAREA1: zone,
+                            REGULATION: props.REGULATION,
+                            DAYS: props.DAYS,
+                            HOURS: props.HOURS,
+                            HRLIMIT: props.HRLIMIT,
+                            FROM_TIME: props.FROM_TIME,
+                            TO_TIME: props.TO_TIME,
+                            EXCEPTIONS: props.EXCEPTIONS
+                        },
+                        segmentCount: 0
+                    });
+                }
+
+                const zoneData = zones.get(zone);
+                zoneData.segmentCount++;
+
+                // Collect all points from this feature
+                const coords = feature.geometry.coordinates;
+                if (feature.geometry.type === 'LineString') {
+                    for (const [lng, lat] of coords) {
+                        zoneData.points.push({ lng, lat });
+                    }
+                }
+            }
+        }
+
+        // Create convex hull polygon for each zone
+        const zoneFeatures = [];
+        for (const [zoneName, zoneData] of zones) {
+            // Compute convex hull from points
+            const hull = this.convexHull(zoneData.points);
+
+            if (hull.length < 3) {
+                console.warn(`Zone ${zoneName} has insufficient points for polygon`);
+                continue;
+            }
+
+            const polygon = {
+                type: 'Feature',
+                properties: {
+                    ...zoneData.props,
+                    zone: zoneName,
+                    segmentCount: zoneData.segmentCount
+                },
+                geometry: {
+                    type: 'Polygon',
+                    coordinates: [hull.map(p => [p.lng, p.lat])]
+                }
+            };
+
+            zoneFeatures.push(polygon);
+        }
+
+        console.log(`✓ Created ${zoneFeatures.length} RPP zone polygons from ${data.features.length} segments (overlapping zones supported)`);
+
+        return {
+            type: 'FeatureCollection',
+            features: zoneFeatures
+        };
+    }
+
+    /**
+     * Compute convex hull using Graham scan algorithm
+     * @param {Array} points Array of {lng, lat} points
+     * @returns {Array} Points forming convex hull (clockwise)
+     */
+    convexHull(points) {
+        if (points.length < 3) return points;
+
+        // Find the point with lowest lat (bottom-most), tie-break with lowest lng
+        let start = points[0];
+        for (const p of points) {
+            if (p.lat < start.lat || (p.lat === start.lat && p.lng < start.lng)) {
+                start = p;
+            }
+        }
+
+        // Sort points by polar angle with respect to start point
+        const sorted = points.filter(p => p !== start).sort((a, b) => {
+            const angleA = Math.atan2(a.lat - start.lat, a.lng - start.lng);
+            const angleB = Math.atan2(b.lat - start.lat, b.lng - start.lng);
+            if (angleA !== angleB) return angleA - angleB;
+            // If same angle, closer point first
+            const distA = Math.hypot(a.lng - start.lng, a.lat - start.lat);
+            const distB = Math.hypot(b.lng - start.lng, b.lat - start.lat);
+            return distA - distB;
+        });
+
+        // Graham scan
+        const hull = [start];
+
+        for (const point of sorted) {
+            // Remove points that make a right turn
+            while (hull.length > 1 && this.crossProduct(hull[hull.length - 2], hull[hull.length - 1], point) <= 0) {
+                hull.pop();
+            }
+            hull.push(point);
+        }
+
+        // Close the polygon
+        hull.push(hull[0]);
+
+        return hull;
+    }
+
+    /**
+     * Calculate cross product for three points (to determine turn direction)
+     * @param {Object} o Origin point
+     * @param {Object} a Point A
+     * @param {Object} b Point B
+     * @returns {number} Cross product (>0 = left turn, <0 = right turn, 0 = collinear)
+     */
+    crossProduct(o, a, b) {
+        return (a.lng - o.lng) * (b.lat - o.lat) - (a.lat - o.lat) * (b.lng - o.lng);
     }
 
     /**
