@@ -229,23 +229,24 @@ export class LayerManager {
      */
     getStreetSweepingColor(props) {
         const dayColors = {
-            'Mon': '#e6194B',
-            'Tue': '#f58231',
-            'Wed': '#ffe119',
-            'Thu': '#3cb44b',
-            'Fri': '#4363d8',
-            'Sat': '#911eb4',
-            'Sun': '#f032e6'
+            'Mon': '#e6194B',      // Red
+            'Tue': '#f58231',      // Orange
+            'Wed': '#ffe119',      // Yellow
+            'Thu': '#3cb44b',      // Green
+            'Fri': '#4363d8',      // Blue
+            'Sat': '#911eb4',      // Purple
+            'Sun': '#f032e6',      // Magenta
+            'Hol': '#888888'       // Gray for Holiday
         };
 
-        // Try to extract day from properties
-        const weekday = props.weekday || props.day || props.WEEKDAY;
+        // SF data uses abbreviated day names: Mon, Tues, Wed, Thu, Fri, Sat, Sun, Holiday
+        const weekday = props.weekday;
         if (weekday) {
             const day = weekday.substring(0, 3);
             return dayColors[day] || '#888888';
         }
 
-        return '#888888';
+        return '#888888';  // Gray for missing data
     }
 
     /**
@@ -457,18 +458,13 @@ export class LayerManager {
                 continue;
             }
 
-            // Get property value, handling different field name variations
-            let propValue = props[key];
-
-            // For weekday field, check alternative field names
-            if (key === 'weekday' && !propValue) {
-                propValue = props.WEEKDAY || props.day || props.DAY;
-            }
+            const propValue = props[key];
 
             // Handle array values (multi-select)
             if (Array.isArray(value)) {
                 if (value.length > 0) {
                     // For weekday matching, check if day name starts with any of the filter values
+                    // Note: SF data uses abbreviated day names (Mon, Tues, Wed, etc.)
                     if (key === 'weekday') {
                         if (!propValue) {
                             // No weekday data - filter out
