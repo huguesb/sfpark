@@ -59,6 +59,26 @@ if (error.name === 'QuotaExceededError') {
 }
 ```
 
+#### Memory-Only Caching for Large Datasets
+
+**Parking Regulations**: Too large for localStorage (~6MB raw, ~2-3MB compressed)
+- Skip localStorage entirely
+- Use memory-only caching
+- Loads once per session (fast enough from API)
+- Reduced from 6,427 to 3,000 features
+- Request only needed fields (11 instead of 36)
+
+```javascript
+// In fetchWithCache()
+const skipLocalStorage = key === 'parkingRegulations';
+
+if (!skipLocalStorage) {
+    this.saveToStorage(key, data, timestamp);
+} else {
+    console.log(`Skipping localStorage for ${key} (too large, memory only)`);
+}
+```
+
 ### 2. Canvas Renderer
 
 **Location**: `src/map.js` (lines 28-30)
@@ -179,16 +199,17 @@ Typical browser limits:
 Our data sizes (uncompressed):
 - Street Sweeping: ~2.8 MB
 - Parking Meters: ~1.5 MB
-- RPP Zones: ~1.2 MB
+- RPP Zones: ~6.0 MB (full dataset: 6,427 features)
 - Blue Zones: ~0.5 MB
-- **Total**: ~6 MB (exceeds quota)
+- **Total**: ~10.8 MB (far exceeds quota)
 
-Our data sizes (compressed):
-- Street Sweeping: ~1.6 MB
-- Parking Meters: ~1.0 MB
-- RPP Zones: ~0.4 MB
-- Blue Zones: ~0.3 MB
-- **Total**: ~3.3 MB (fits comfortably)
+Our data sizes (compressed + optimized):
+- Street Sweeping: ~1.6 MB (localStorage)
+- Parking Meters: ~1.0 MB (localStorage)
+- RPP Zones: ~0 MB (**memory only**, 3,000 features, 11 fields)
+- Blue Zones: ~0.3 MB (localStorage)
+- **Total in localStorage**: ~2.9 MB (fits comfortably)
+- **Total in memory**: ~3.5 MB
 
 ### Rendering Performance
 

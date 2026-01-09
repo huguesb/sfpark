@@ -8,7 +8,7 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v5'; // Increment to invalidate old cache
+        this.CACHE_VERSION = 'v6'; // Increment to invalidate old cache
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
 
@@ -23,6 +23,9 @@ export class DataLoader {
      * @returns {Promise<Object>} Fetched or cached data
      */
     async fetchWithCache(key, url) {
+        // Skip localStorage for large datasets (parkingRegulations is ~6MB)
+        const skipLocalStorage = key === 'parkingRegulations';
+
         // 1. Check memory cache
         const memoryData = this.getFromMemoryCache(key);
         if (memoryData && !this.isExpired(memoryData.timestamp)) {
@@ -30,13 +33,16 @@ export class DataLoader {
             return memoryData.data;
         }
 
-        // 2. Check localStorage cache
-        const storageData = this.loadFromStorage(key);
-        if (storageData && !this.isExpired(storageData.timestamp)) {
-            console.log(`Using localStorage cache for ${key}`);
-            // Also store in memory for faster access
-            this.saveToMemoryCache(key, storageData.data, storageData.timestamp);
-            return storageData.data;
+        // 2. Check localStorage cache (skip for large datasets)
+        let storageData = null;
+        if (!skipLocalStorage) {
+            storageData = this.loadFromStorage(key);
+            if (storageData && !this.isExpired(storageData.timestamp)) {
+                console.log(`Using localStorage cache for ${key}`);
+                // Also store in memory for faster access
+                this.saveToMemoryCache(key, storageData.data, storageData.timestamp);
+                return storageData.data;
+            }
         }
 
         // 3. Fetch from network
@@ -44,10 +50,15 @@ export class DataLoader {
             console.log(`Fetching ${key} from network...`);
             const data = await this.fetchWithRetry(url);
 
-            // 4. Store in both caches
+            // 4. Store in both caches (or memory only for large datasets)
             const timestamp = Date.now();
             this.saveToMemoryCache(key, data, timestamp);
-            this.saveToStorage(key, data, timestamp);
+
+            if (!skipLocalStorage) {
+                this.saveToStorage(key, data, timestamp);
+            } else {
+                console.log(`Skipping localStorage for ${key} (too large, memory only)`);
+            }
 
             return data;
 
@@ -382,13 +393,14 @@ export class DataLoader {
      */
     async fetchParkingRegulations() {
         // SFMTA ArcGIS REST API - time-limited parking with RPP exemptions
-        // Filter for records that have RPP zone assignments
+        // Note: Full dataset is ~6,400 features (5.9 MB), we fetch subset for performance
+        // Using memory-only caching due to size (no localStorage)
         const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query';
         const params = new URLSearchParams({
             where: "(RPPAREA1 IS NOT NULL AND RPPAREA1 != ' ') OR (RPPAREA2 IS NOT NULL AND RPPAREA2 != ' ') OR (RPPAREA3 IS NOT NULL AND RPPAREA3 != ' ')",
-            outFields: '*',
+            outFields: 'OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS',
             f: 'geojson',
-            resultRecordCount: '5000'
+            resultRecordCount: '3000'  // Reduced from 5000 - good coverage, smaller size
         });
         const url = `${baseUrl}?${params.toString()}`;
         return this.fetchWithCache('parkingRegulations', url);
