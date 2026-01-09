@@ -114,29 +114,42 @@ export class LayerManager {
         if (layerName === 'streetSweeping' && data.features) {
             console.log(`Offsetting ${data.features.length} street sweeping features...`);
             let offsetCount = 0;
+            let skippedCount = 0;
             processedData = {
                 ...data,
-                features: data.features.map(feature => {
-                    if (feature.geometry.type === 'LineString') {
-                        const offsetCoords = this.offsetLineForSide(
-                            feature.geometry.coordinates,
-                            feature
-                        );
-                        // Check if coordinates actually changed
-                        const hasOffset = offsetCoords[0][0] !== feature.geometry.coordinates[0][0];
-                        if (hasOffset) offsetCount++;
-                        return {
-                            ...feature,
-                            geometry: {
-                                ...feature.geometry,
-                                coordinates: offsetCoords
-                            }
-                        };
-                    }
-                    return feature;
-                })
+                features: data.features
+                    .filter(feature => {
+                        // Skip features with null or missing geometry
+                        if (!feature.geometry || !feature.geometry.type) {
+                            skippedCount++;
+                            return false;
+                        }
+                        return true;
+                    })
+                    .map(feature => {
+                        if (feature.geometry.type === 'LineString') {
+                            const offsetCoords = this.offsetLineForSide(
+                                feature.geometry.coordinates,
+                                feature
+                            );
+                            // Check if coordinates actually changed
+                            const hasOffset = offsetCoords[0][0] !== feature.geometry.coordinates[0][0];
+                            if (hasOffset) offsetCount++;
+                            return {
+                                ...feature,
+                                geometry: {
+                                    ...feature.geometry,
+                                    coordinates: offsetCoords
+                                }
+                            };
+                        }
+                        return feature;
+                    })
             };
-            console.log(`✓ Offset ${offsetCount} features (${(offsetCount/data.features.length*100).toFixed(1)}%)`);
+            if (skippedCount > 0) {
+                console.log(`Skipped ${skippedCount} features with null geometry`);
+            }
+            console.log(`✓ Offset ${offsetCount} features (${(offsetCount/processedData.features.length*100).toFixed(1)}%)`);
         }
 
         // Create GeoJSON layer with styling

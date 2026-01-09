@@ -8,8 +8,12 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
+        this.CACHE_VERSION = 'v2'; // Increment to invalidate old cache
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
+
+        // Clear old version caches on init
+        this.clearOldVersionCaches();
     }
 
     /**
@@ -133,13 +137,22 @@ export class DataLoader {
     }
 
     /**
+     * Get versioned cache key
+     * @param {string} key Base cache key
+     * @returns {string} Versioned cache key
+     */
+    getVersionedKey(key) {
+        return `${this.STORAGE_PREFIX}${this.CACHE_VERSION}_${key}`;
+    }
+
+    /**
      * Load data from localStorage
      * @param {string} key Cache key
      * @returns {Object|null} Cached data or null
      */
     loadFromStorage(key) {
         try {
-            const item = localStorage.getItem(this.STORAGE_PREFIX + key);
+            const item = localStorage.getItem(this.getVersionedKey(key));
             if (!item) return null;
 
             return JSON.parse(item);
@@ -158,7 +171,7 @@ export class DataLoader {
     saveToStorage(key, data, timestamp) {
         try {
             const item = JSON.stringify({ data, timestamp });
-            localStorage.setItem(this.STORAGE_PREFIX + key, item);
+            localStorage.setItem(this.getVersionedKey(key), item);
         } catch (error) {
             if (error.name === 'QuotaExceededError') {
                 console.warn('localStorage quota exceeded, clearing old cache...');
@@ -184,6 +197,27 @@ export class DataLoader {
      */
     isExpired(timestamp) {
         return Date.now() - timestamp > this.CACHE_DURATION;
+    }
+
+    /**
+     * Clear old version caches from localStorage
+     */
+    clearOldVersionCaches() {
+        const currentVersionPrefix = `${this.STORAGE_PREFIX}${this.CACHE_VERSION}_`;
+        const keysToRemove = [];
+
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            // Remove old sfpark_ keys that don't match current version
+            if (key && key.startsWith(this.STORAGE_PREFIX) && !key.startsWith(currentVersionPrefix)) {
+                keysToRemove.push(key);
+            }
+        }
+
+        if (keysToRemove.length > 0) {
+            console.log(`Clearing ${keysToRemove.length} old cache entries...`);
+            keysToRemove.forEach(key => localStorage.removeItem(key));
+        }
     }
 
     /**
