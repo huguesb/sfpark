@@ -8,7 +8,7 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v6'; // Increment to invalidate old cache
+        this.CACHE_VERSION = 'v7'; // Increment to invalidate old cache
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
 
@@ -396,13 +396,14 @@ export class DataLoader {
         // Note: Full dataset is ~6,400 features (5.9 MB), we fetch subset for performance
         // Using memory-only caching due to size (no localStorage)
         const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query';
-        const params = new URLSearchParams({
-            where: "(RPPAREA1 IS NOT NULL AND RPPAREA1 != ' ') OR (RPPAREA2 IS NOT NULL AND RPPAREA2 != ' ') OR (RPPAREA3 IS NOT NULL AND RPPAREA3 != ' ')",
-            outFields: 'OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS',
-            f: 'geojson',
-            resultRecordCount: '3000'  // Reduced from 5000 - good coverage, smaller size
-        });
-        const url = `${baseUrl}?${params.toString()}`;
+
+        // Build URL manually to avoid URLSearchParams encoding issues with complex WHERE clause
+        const url = `${baseUrl}?` +
+            `where=1=1&` +  // Simplified: get all records (most have RPP zones anyway)
+            `outFields=OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS&` +
+            `f=geojson&` +
+            `resultRecordCount=3000`;
+
         return this.fetchWithCache('parkingRegulations', url);
     }
 
