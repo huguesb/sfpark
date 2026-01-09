@@ -36,6 +36,16 @@ export class LayerManager {
             this.layers.set(layerName, data);
         }
 
+        // Check if data has any valid features
+        if (data.features) {
+            const validFeatures = data.features.filter(f => f.geometry && f.geometry.type);
+            if (validFeatures.length === 0) {
+                const message = `${layerName} dataset contains no valid geographic data`;
+                console.warn(message);
+                throw new Error(message);
+            }
+        }
+
         // Create and add layer to map
         const layerGroup = this.createLayerGroup(layerName, data);
         this.layerGroups.set(layerName, layerGroup);
@@ -311,14 +321,17 @@ export class LayerManager {
         const props = feature.properties;
 
         switch (layerName) {
-            case 'parkingRegulations':
+            case 'parkingRegulations': {
+                // Use RPP zone color if available
+                const color = this.getRPPZoneColor(props);
                 return {
-                    color: '#3388ff',
-                    weight: 2,
-                    opacity: 0.7,
+                    color: color,
+                    weight: 3,
+                    opacity: 0.8,
                     fillOpacity: 0.2,
-                    fillColor: '#3388ff'
+                    fillColor: color
                 };
+            }
 
             case 'streetSweeping':
                 return {
@@ -387,6 +400,52 @@ export class LayerManager {
         }
 
         return '#888888';  // Gray for missing data
+    }
+
+    /**
+     * Get color for RPP zone
+     * @param {Object} props Feature properties
+     * @returns {string} Color hex code
+     */
+    getRPPZoneColor(props) {
+        // SF has many RPP zones (A-Z and combinations)
+        // Assign colors based on primary zone (RPPAREA1)
+        const zoneColors = {
+            'A': '#e6194B',      // Red
+            'B': '#f58231',      // Orange
+            'C': '#ffe119',      // Yellow
+            'D': '#bfef45',      // Lime
+            'E': '#3cb44b',      // Green
+            'F': '#42d4f4',      // Cyan
+            'G': '#4363d8',      // Blue
+            'H': '#911eb4',      // Purple
+            'I': '#f032e6',      // Magenta
+            'J': '#fabed4',      // Pink
+            'K': '#469990',      // Teal
+            'L': '#dcbeff',      // Lavender
+            'M': '#9A6324',      // Brown
+            'N': '#fffac8',      // Beige
+            'O': '#800000',      // Maroon
+            'P': '#aaffc3',      // Mint
+            'Q': '#808000',      // Olive
+            'R': '#ffd8b1',      // Apricot
+            'S': '#000075',      // Navy
+            'T': '#a9a9a9',      // Grey
+            'U': '#e6beff',      // Lilac
+            'V': '#aa6e28',      // Tan
+            'W': '#4b0082',      // Indigo
+            'X': '#ff69b4',      // Hot Pink
+            'Y': '#00ced1',      // Dark Turquoise
+            'Z': '#ff6347'       // Tomato
+        };
+
+        // Get primary RPP zone from RPPAREA1
+        const zone = props.RPPAREA1?.trim();
+        if (zone && zoneColors[zone]) {
+            return zoneColors[zone];
+        }
+
+        return '#3388ff';  // Default blue for unknown zones
     }
 
     /**
@@ -469,14 +528,21 @@ export class LayerManager {
      * @returns {string} HTML content
      */
     createRegulationsPopup(props) {
+        // Build RPP zones list
+        const rppZones = [];
+        if (props.RPPAREA1 && props.RPPAREA1.trim()) rppZones.push(props.RPPAREA1.trim());
+        if (props.RPPAREA2 && props.RPPAREA2.trim()) rppZones.push(props.RPPAREA2.trim());
+        if (props.RPPAREA3 && props.RPPAREA3.trim()) rppZones.push(props.RPPAREA3.trim());
+
         return `
             <div class="popup-content">
-                <h3>Parking Regulations</h3>
-                ${props.street_name ? `<p><strong>Street:</strong> ${props.street_name}</p>` : ''}
-                ${props.rpp_zone ? `<p><strong>RPP Zone:</strong> ${props.rpp_zone}</p>` : ''}
-                ${props.time_limit ? `<p><strong>Time Limit:</strong> ${props.time_limit}</p>` : ''}
-                ${props.hours ? `<p><strong>Hours:</strong> ${props.hours}</p>` : ''}
-                ${props.days ? `<p><strong>Days:</strong> ${props.days}</p>` : ''}
+                <h3>Residential Parking Permit Zone</h3>
+                ${rppZones.length ? `<p><strong>RPP Zone:</strong> ${rppZones.join(', ')}</p>` : ''}
+                ${props.REGULATION ? `<p><strong>Regulation:</strong> ${props.REGULATION}</p>` : ''}
+                ${props.HRLIMIT ? `<p><strong>Time Limit:</strong> ${props.HRLIMIT} hour${props.HRLIMIT > 1 ? 's' : ''}</p>` : ''}
+                ${props.FROM_TIME && props.TO_TIME ? `<p><strong>Hours:</strong> ${props.FROM_TIME} - ${props.TO_TIME}</p>` : ''}
+                ${props.DAYS ? `<p><strong>Days:</strong> ${props.DAYS}</p>` : ''}
+                ${props.EXCEPTIONS ? `<p class="text-small"><em>${props.EXCEPTIONS}</em></p>` : ''}
             </div>
         `;
     }
@@ -498,7 +564,7 @@ export class LayerManager {
     }
 
     /**
-     * Create popup for blue zone
+     * Create popup for blue zone (accessible parking)
      * @param {Object} props Feature properties
      * @returns {string} HTML content
      */
@@ -506,8 +572,11 @@ export class LayerManager {
         return `
             <div class="popup-content">
                 <h3>Accessible Parking (Blue Zone)</h3>
-                ${props.street_name ? `<p><strong>Street:</strong> ${props.street_name}</p>` : ''}
-                ${props.location ? `<p><strong>Location:</strong> ${props.location}</p>` : ''}
+                ${props.ADDRESS ? `<p><strong>Address:</strong> ${props.ADDRESS}</p>` : ''}
+                ${props.SITEDETAIL ? `<p><strong>Location:</strong> ${props.SITEDETAIL}</p>` : ''}
+                ${props.LEGEND ? `<p><strong>Sign:</strong> ${props.LEGEND}</p>` : ''}
+                ${props.SPACELENGTH ? `<p><strong>Space Length:</strong> ${props.SPACELENGTH} ft</p>` : ''}
+                ${props.STATUS_CODE ? `<p><strong>Status:</strong> ${props.STATUS_CODE}</p>` : ''}
             </div>
         `;
     }

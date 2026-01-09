@@ -86,7 +86,13 @@ export class UIController {
                     console.error(`Failed to toggle ${layerName}:`, error);
                     // Revert checkbox state
                     e.target.checked = !isChecked;
-                    this.showErrorNotification(`Failed to load ${layerName}`);
+
+                    // Show appropriate error message
+                    if (error.message && error.message.includes('no valid geographic data')) {
+                        this.showErrorNotification(`${layerName} has no data available`);
+                    } else {
+                        this.showErrorNotification(`Failed to load ${layerName}`);
+                    }
                 }
             });
         });
@@ -107,26 +113,51 @@ export class UIController {
     /**
      * Enable a specific layer checkbox when its data is loaded
      * @param {string} layerName Name of the layer
+     * @param {boolean} hasValidData Whether the layer has valid geographic data
      */
-    enableLayerCheckbox(layerName) {
+    enableLayerCheckbox(layerName, hasValidData = true) {
         const checkbox = document.querySelector(`[data-layer="${layerName}"]`);
-        if (checkbox) {
-            checkbox.disabled = false;
-            console.log(`✓ ${layerName} checkbox enabled`);
+        if (!checkbox) return;
 
-            // Check if checkbox was checked before (browser state persistence)
-            // and sync with actual layer state
-            const wasPreviouslyChecked = checkbox.dataset.pendingState === 'true';
-            if (wasPreviouslyChecked && checkbox.checked) {
-                console.log(`Syncing persisted state for ${layerName} - enabling layer`);
-                // Trigger the layer to actually show
-                this.layerManager.toggleLayer(layerName, true)
-                    .then(() => this.generateFiltersForLayer(layerName))
-                    .catch(error => {
-                        console.error(`Failed to sync ${layerName}:`, error);
-                        checkbox.checked = false;
-                    });
+        if (!hasValidData) {
+            // Mark as unavailable
+            checkbox.disabled = true;
+            checkbox.dataset.unavailable = 'true';
+
+            // Add visual indication
+            const label = checkbox.closest('label');
+            if (label) {
+                const unavailableNote = document.createElement('span');
+                unavailableNote.className = 'unavailable-note';
+                unavailableNote.textContent = '(No data available)';
+                unavailableNote.style.cssText = 'font-size: 12px; color: #999; margin-left: 8px;';
+                label.appendChild(unavailableNote);
             }
+
+            console.warn(`✗ ${layerName} marked as unavailable (no valid data)`);
+            return;
+        }
+
+        checkbox.disabled = false;
+        console.log(`✓ ${layerName} checkbox enabled`);
+
+        // Check if checkbox was checked before (browser state persistence)
+        // and sync with actual layer state
+        const wasPreviouslyChecked = checkbox.dataset.pendingState === 'true';
+        if (wasPreviouslyChecked && checkbox.checked) {
+            console.log(`Syncing persisted state for ${layerName} - enabling layer`);
+            // Trigger the layer to actually show
+            this.layerManager.toggleLayer(layerName, true)
+                .then(() => this.generateFiltersForLayer(layerName))
+                .catch(error => {
+                    console.error(`Failed to sync ${layerName}:`, error);
+                    checkbox.checked = false;
+
+                    // If it's a "no valid data" error, mark as unavailable
+                    if (error.message && error.message.includes('no valid geographic data')) {
+                        this.enableLayerCheckbox(layerName, false);
+                    }
+                });
         }
     }
 

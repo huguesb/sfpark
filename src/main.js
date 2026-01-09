@@ -60,8 +60,8 @@ async function init() {
 
         // Start prefetching data in background (non-blocking)
         // Pass callback to enable checkboxes as data loads
-        app.dataLoader.prefetchAllLayers((layerName) => {
-            app.uiController.enableLayerCheckbox(layerName);
+        app.dataLoader.prefetchAllLayers((layerName, hasValidData) => {
+            app.uiController.enableLayerCheckbox(layerName, hasValidData);
         });
 
         // Set up network status monitoring

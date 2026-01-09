@@ -8,7 +8,7 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v2'; // Increment to invalidate old cache
+        this.CACHE_VERSION = 'v4'; // Increment to invalidate old cache
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
 
@@ -299,12 +299,20 @@ export class DataLoader {
     }
 
     /**
-     * Fetch parking regulations data
+     * Fetch parking regulations data from SFMTA ArcGIS API
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchParkingRegulations() {
-        // Total: ~7,783 records
-        const url = 'https://data.sfgov.org/resource/qbyz-te2i.geojson?$limit=10000';
+        // SFMTA ArcGIS REST API - time-limited parking with RPP exemptions
+        // Filter for records that have RPP zone assignments
+        const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query';
+        const params = new URLSearchParams({
+            where: "(RPPAREA1 IS NOT NULL AND RPPAREA1 != ' ') OR (RPPAREA2 IS NOT NULL AND RPPAREA2 != ' ') OR (RPPAREA3 IS NOT NULL AND RPPAREA3 != ' ')",
+            outFields: '*',
+            f: 'geojson',
+            resultRecordCount: '5000'
+        });
+        const url = `${baseUrl}?${params.toString()}`;
         return this.fetchWithCache('parkingRegulations', url);
     }
 
@@ -329,18 +337,26 @@ export class DataLoader {
     }
 
     /**
-     * Fetch blue zones data
+     * Fetch blue zones (accessible parking) data from SFMTA ArcGIS API
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchBlueZones() {
-        const url = 'https://data.sfgov.org/resource/7r4t-4yft.geojson?$limit=5000';
+        // SFMTA ArcGIS REST API - accessible parking layer (layer 1)
+        const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parking/MapServer/1/query';
+        const params = new URLSearchParams({
+            where: '1=1',
+            outFields: '*',
+            f: 'geojson',
+            resultRecordCount: '5000'
+        });
+        const url = `${baseUrl}?${params.toString()}`;
         return this.fetchWithCache('blueZones', url);
     }
 
     /**
      * Prefetch all data layers in the background
      * Call this on page load to have data ready when user enables layers
-     * @param {Function} onLayerReady Optional callback when each layer is ready (layerName) => void
+     * @param {Function} onLayerReady Optional callback when each layer is ready (layerName, hasValidData) => void
      */
     async prefetchAllLayers(onLayerReady = null) {
         console.log('Prefetching data layers in background...');
@@ -354,17 +370,34 @@ export class DataLoader {
         ];
 
         const promises = layers.map(({ name, fetch }) =>
-            fetch().then(() => {
+            fetch().then(data => {
                 console.log(`✓ ${name} prefetched`);
-                if (onLayerReady) {
-                    onLayerReady(name);
+
+                // Check if data has valid features
+                let hasValidData = true;
+                if (data && data.features) {
+                    const validFeatures = data.features.filter(f => f.geometry && f.geometry.type);
+                    hasValidData = validFeatures.length > 0;
+
+                    if (!hasValidData) {
+                        console.warn(`⚠ ${name} has no valid geographic data (${data.features.length} features, 0 valid)`);
+                    }
                 }
+
+                if (onLayerReady) {
+                    onLayerReady(name, hasValidData);
+                }
+
+                return { name, hasValidData };
             })
         );
 
         // Don't wait for completion - let them load in background
         Promise.all(promises)
-            .then(() => console.log('✓ All data layers prefetched'))
+            .then(results => {
+                const validLayers = results.filter(r => r.hasValidData).length;
+                console.log(`✓ All data layers prefetched (${validLayers}/${results.length} have valid data)`);
+            })
             .catch(error => console.warn('Some prefetch requests failed:', error));
     }
 }
