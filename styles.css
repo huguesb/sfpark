@@ -1014,14 +1014,30 @@ body {
     transform: scale(0.95);
 }
 
-.date-nav-btn.today-btn {
-    background: var(--primary-color);
-    border-color: var(--primary-color);
-    color: white;
+/* Reset button - pushed to far right */
+.reset-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    margin-left: auto;
+    background: var(--bg-gray);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    transition: all 0.15s;
 }
 
-.date-nav-btn.today-btn:hover {
-    background: #2563eb;
+.reset-btn:hover {
+    background: #e5e7eb;
+    color: var(--primary-color);
+}
+
+.reset-btn:active {
+    transform: scale(0.95);
 }
 
 .date-picker {
@@ -1279,6 +1295,16 @@ body {
         min-width: 65px;
         font-size: 12px;
         padding: 3px 4px;
+    }
+
+    .reset-btn {
+        width: 24px;
+        height: 24px;
+    }
+
+    .reset-btn svg {
+        width: 12px;
+        height: 12px;
     }
 
     /* Detailed layers even more compact on mobile */

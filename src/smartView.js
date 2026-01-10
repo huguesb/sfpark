@@ -45,23 +45,26 @@ export class SmartViewController {
 
                 <!-- Collapsible settings (simple mode) -->
                 <div id="simple-settings" class="simple-settings hidden">
-                    <!-- Date/time picker with prev/next/today -->
+                    <!-- Date/time picker with prev/next arrows and reset -->
                     <div class="control-row time-controls">
                         <label class="time-label">When:</label>
                         <div class="date-nav-group">
                             <button type="button" id="btn-prev-day" class="date-nav-btn" title="Previous day">
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M8 2L4 6l4 4"/></svg>
                             </button>
-                            <button type="button" id="btn-today" class="date-nav-btn today-btn" title="Today">
-                                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="6" cy="6" r="3"/></svg>
-                            </button>
+                            <input type="date" id="predict-date" class="date-picker" title="Pick a date" />
+                            <span id="holiday-indicator" class="holiday-indicator hidden"></span>
                             <button type="button" id="btn-next-day" class="date-nav-btn" title="Next day">
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M4 2l4 4-4 4"/></svg>
                             </button>
-                            <input type="date" id="predict-date" class="date-picker" title="Pick a date" />
-                            <span id="holiday-indicator" class="holiday-indicator hidden"></span>
                         </div>
                         <input type="time" id="predict-time" />
+                        <button type="button" id="btn-reset" class="reset-btn" title="Reset to now">
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                                <path d="M7 1v2a4 4 0 1 1-4 4H1a6 6 0 1 0 6-6z"/>
+                                <path d="M4 4L1 7V1z"/>
+                            </svg>
+                        </button>
                     </div>
 
                     <!-- Permit zone selector -->
@@ -259,8 +262,8 @@ export class SmartViewController {
 
         // Date navigation controls
         const btnPrevDay = document.getElementById('btn-prev-day');
-        const btnToday = document.getElementById('btn-today');
         const btnNextDay = document.getElementById('btn-next-day');
+        const btnReset = document.getElementById('btn-reset');
         const predictDate = document.getElementById('predict-date');
         const predictTime = document.getElementById('predict-time');
 
@@ -272,14 +275,14 @@ export class SmartViewController {
             this.adjustDate(-1);
         });
 
-        // Today button
-        btnToday.addEventListener('click', () => {
-            this.setToToday();
-        });
-
         // Next day button
         btnNextDay.addEventListener('click', () => {
             this.adjustDate(1);
+        });
+
+        // Reset button (back to current time)
+        btnReset.addEventListener('click', () => {
+            this.resetToCurrentTime();
         });
 
         // Date picker change
@@ -309,17 +312,6 @@ export class SmartViewController {
         const newDate = new Date(this.predictedDate);
         newDate.setDate(newDate.getDate() + days);
         this.setPredictedDateTime(newDate, this.predictedTime);
-    }
-
-    /**
-     * Set date to today with current time
-     */
-    setToToday() {
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const hours = String(now.getHours()).padStart(2, '0');
-        const minutes = String(now.getMinutes()).padStart(2, '0');
-        this.setPredictedDateTime(today, `${hours}:${minutes}`);
     }
 
     /**
