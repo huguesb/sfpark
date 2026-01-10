@@ -1041,13 +1041,9 @@ export class LayerManager {
         console.log('  _canvasStreetLayer:', !!this._canvasStreetLayer);
 
         const layer = e.target;
-        if (layer._isFiltered) {
-            console.log('  layer is filtered, ignoring');
-            return;
-        }
 
-        // First check if there's a street segment at this location
-        // Street segments should take priority over zone polygons
+        // ALWAYS check for street segments first, even if zone is filtered
+        // This ensures streets are clickable even when zones are hidden
         if (this._canvasStreetLayer) {
             const segment = this._canvasStreetLayer._hitTestLatLng(e.latlng);
             console.log('  street segment found:', !!segment);
@@ -1062,7 +1058,13 @@ export class LayerManager {
             }
         }
 
-        // No street segment found, show zone popup
+        // No street segment found - check if zone is filtered before showing zone popup
+        if (layer._isFiltered) {
+            console.log('  layer is filtered, no street found, ignoring');
+            return;
+        }
+
+        // Show zone popup
         const feature = layer.feature;
         const zoneColor = this.getZoneColorByName(feature.properties.z);
         const content = this.createZoneHoverPopup(feature.properties, zoneColor);
