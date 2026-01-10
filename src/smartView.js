@@ -65,6 +65,14 @@ export class SmartViewController {
                     </button>
                 </div>
 
+                <!-- Color legend (only visible in simple mode) -->
+                <div class="color-legend" id="simple-color-legend">
+                    <div class="legend-item"><span class="legend-color" style="background:#ff0000"></span>Cleaning now</div>
+                    <div class="legend-item"><span class="legend-color" style="background:#ffa500"></span>Cleaning today</div>
+                    <div class="legend-item"><span class="legend-color" style="background:#ffff00"></span>Cleaning tomorrow</div>
+                    <div class="legend-item"><span class="legend-color" style="background:#00ff00"></span>Safe 2+ days</div>
+                </div>
+
                 <!-- Layer toggles (only visible in detailed mode) -->
                 <div id="detailed-layers" class="detailed-layers hidden">
                     <div class="layers-header">Layers</div>
@@ -418,48 +426,60 @@ export class SmartViewController {
 
     /**
      * Fast color calculation using pre-parsed integers
-     * ~10x faster than legacy string parsing
+     * Returns color based on when street cleaning happens:
+     *   Red:    Street cleaning NOW (in progress)
+     *   Orange: Street cleaning later today (upcoming)
+     *   Yellow: Street cleaning tomorrow
+     *   Green:  Already done today, or not until day after tomorrow
+     *
      * @param {Object} props Feature properties with pre-parsed values
      * @returns {string} Color hex code
      */
     getSmartSweepingColorFast(props) {
         const { dayIndex, startMin, endMin } = props;
 
-        // Get current or predicted time as day index and minutes
-        let currentDayIndex, currentMinutes, tomorrowDayIndex;
+        // Get current or predicted time
+        let currentDayIndex, currentMinutes;
 
         if (this.predictedDay !== null && this.predictedTime !== null) {
             currentDayIndex = this.predictedDay;
             const [hours, minutes] = this.predictedTime.split(':').map(Number);
             currentMinutes = hours * 60 + minutes;
-            tomorrowDayIndex = (this.predictedDay + 1) % 7;
         } else {
             const now = new Date();
             currentDayIndex = now.getDay();
             currentMinutes = now.getHours() * 60 + now.getMinutes();
-            tomorrowDayIndex = (currentDayIndex + 1) % 7;
         }
 
-        // Check if sweeping is today
+        const tomorrowDayIndex = (currentDayIndex + 1) % 7;
+
+        // Same day as sweeping
         if (dayIndex === currentDayIndex) {
-            if (currentMinutes >= endMin) {
-                return '#00ff00';  // Green: Already happened today
-            } else {
-                return '#ff0000';  // Red: Happening today (upcoming or in progress)
+            // Currently in sweeping window
+            if (currentMinutes >= startMin && currentMinutes < endMin) {
+                return '#ff0000';  // Red: No parking now
             }
+            // Before sweeping window
+            if (currentMinutes < startMin) {
+                return '#ffa500';  // Orange: Sweeping later today
+            }
+            // After sweeping window
+            return '#00ff00';  // Green: Already done today
         }
 
-        // Check if sweeping is tomorrow morning (before noon)
-        if (dayIndex === tomorrowDayIndex && startMin < 720) {
-            return '#ffff00';  // Yellow: Tomorrow morning
+        // Sweeping is tomorrow
+        if (dayIndex === tomorrowDayIndex) {
+            return '#ffff00';  // Yellow: Sweeping tomorrow
         }
 
-        return '#00ff00';  // Green: Not today or tomorrow morning
+        // Sweeping is 2+ days away
+        return '#00ff00';  // Green: Not until day after tomorrow
     }
 
     /**
      * Legacy color calculation using string parsing
-     * Used as fallback when direct API data is used instead of proxy
+     * Used as fallback when direct API data is used instead of proxy.
+     * Converts to integer format and delegates to fast calculation.
      * @param {Object} props Feature properties with string values
      * @returns {string} Color hex code
      */
@@ -469,96 +489,88 @@ export class SmartViewController {
         const toHour = props.tohour;
 
         if (!weekday) {
-            return '#ffa500';  // Orange: No data
+            return '#808080';  // Gray: No data
         }
 
-        // Use predicted time if set, otherwise use current time
-        let currentDay, currentHour, tomorrowDay;
-
-        if (this.predictedDay !== null && this.predictedTime !== null) {
-            currentDay = this.getDayAbbrev(this.predictedDay);
-            const [hours, minutes] = this.predictedTime.split(':').map(Number);
-            currentHour = hours * 100 + minutes;
-            const nextDay = (this.predictedDay + 1) % 7;
-            tomorrowDay = this.getDayAbbrev(nextDay);
-        } else {
-            const now = new Date();
-            currentDay = this.getDayAbbrev(now.getDay());
-            currentHour = now.getHours() * 100 + now.getMinutes();
-            const tomorrow = new Date(now);
-            tomorrow.setDate(tomorrow.getDate() + 1);
-            tomorrowDay = this.getDayAbbrev(tomorrow.getDay());
+        // Convert day name to index
+        const dayIndex = this.getDayIndex(weekday);
+        if (dayIndex === -1) {
+            return '#808080';  // Gray: Invalid day
         }
 
-        // Parse sweeping day
-        const sweepDay = weekday.substring(0, 3);
+        // Convert time strings to minutes
+        const startMin = this.parseTimeToMinutes(fromHour);
+        const endMin = this.parseTimeToMinutes(toHour);
 
-        // Check if sweeping is today
-        if (sweepDay === currentDay) {
-            const sweepStart = this.parseTime(fromHour);
-            const sweepEnd = this.parseTime(toHour);
-
-            if (sweepStart && sweepEnd) {
-                if (currentHour >= sweepEnd) {
-                    return '#00ff00';  // Green: Already happened today
-                } else {
-                    return '#ff0000';  // Red: Happening today (upcoming)
-                }
-            } else {
-                return '#ff0000';  // Red: Today but no time data
-            }
+        if (startMin === null || endMin === null) {
+            return '#808080';  // Gray: Invalid time
         }
 
-        // Check if sweeping is tomorrow morning
-        if (sweepDay === tomorrowDay) {
-            const sweepStart = this.parseTime(fromHour);
-            if (sweepStart && sweepStart < 1200) {
-                return '#ffff00';  // Yellow: Tomorrow morning
-            }
-        }
-
-        return '#00ff00';  // Green: Not today or tomorrow morning
+        // Delegate to fast calculation
+        return this.getSmartSweepingColorFast({ dayIndex, startMin, endMin });
     }
 
     /**
-     * Parse time string like "9AM" or "0930" to HHMM number
-     * Used for legacy data format fallback
-     * @param {string} timeStr Time string
-     * @returns {number|null} HHMM as number
+     * Convert day name to index (0=Sunday, 6=Saturday)
+     * @param {string} dayName Day name (full or abbreviated)
+     * @returns {number} Day index or -1 if invalid
      */
-    parseTime(timeStr) {
+    getDayIndex(dayName) {
+        const days = {
+            'sun': 0, 'sunday': 0,
+            'mon': 1, 'monday': 1,
+            'tue': 2, 'tuesday': 2,
+            'wed': 3, 'wednesday': 3,
+            'thu': 4, 'thursday': 4,
+            'fri': 5, 'friday': 5,
+            'sat': 6, 'saturday': 6
+        };
+        const key = dayName.toLowerCase().substring(0, 3);
+        return days[key] !== undefined ? days[key] : -1;
+    }
+
+    /**
+     * Parse time string to minutes since midnight
+     * @param {string} timeStr Time string like "9AM", "0930", "9:30"
+     * @returns {number|null} Minutes since midnight or null if invalid
+     */
+    parseTimeToMinutes(timeStr) {
         if (!timeStr) return null;
+        timeStr = timeStr.trim().toUpperCase();
 
-        timeStr = timeStr.trim();
-
-        // Handle "9AM" format
-        if (timeStr.match(/^\d{1,2}(AM|PM)$/i)) {
-            const match = timeStr.match(/^(\d{1,2})(AM|PM)$/i);
-            let hour = parseInt(match[1]);
-            const meridiem = match[2].toUpperCase();
-
+        // Handle "9AM" or "12PM" format
+        const ampmMatch = timeStr.match(/^(\d{1,2})(AM|PM)$/);
+        if (ampmMatch) {
+            let hour = parseInt(ampmMatch[1]);
+            const meridiem = ampmMatch[2];
             if (hour < 1 || hour > 12) return null;
-
             if (meridiem === 'PM' && hour !== 12) hour += 12;
             if (meridiem === 'AM' && hour === 12) hour = 0;
-
-            return hour * 100;
+            return hour * 60;
         }
 
         // Handle "0930" or "930" format
-        if (timeStr.match(/^\d{3,4}$/)) {
-            const num = parseInt(timeStr);
-            const time = num < 100 ? num * 100 : num;
-
-            const hours = Math.floor(time / 100);
-            const minutes = time % 100;
+        const numMatch = timeStr.match(/^(\d{3,4})$/);
+        if (numMatch) {
+            const num = parseInt(numMatch[1]);
+            const hours = Math.floor(num / 100);
+            const minutes = num % 100;
             if (hours > 23 || minutes > 59) return null;
+            return hours * 60 + minutes;
+        }
 
-            return time;
+        // Handle "9:30" format
+        const colonMatch = timeStr.match(/^(\d{1,2}):(\d{2})$/);
+        if (colonMatch) {
+            const hours = parseInt(colonMatch[1]);
+            const minutes = parseInt(colonMatch[2]);
+            if (hours > 23 || minutes > 59) return null;
+            return hours * 60 + minutes;
         }
 
         return null;
     }
+
 
     /**
      * Get 3-letter day abbreviation from day number
@@ -637,18 +649,22 @@ export class SmartViewController {
         const button = document.getElementById('view-toggle');
         const detailedLayers = document.getElementById('detailed-layers');
         const timeControls = document.getElementById('simple-time-controls');
+        const colorLegend = document.getElementById('simple-color-legend');
 
         if (this.currentMode === 'simple') {
             // Switch to detailed
             this.currentMode = 'detailed';
             button.textContent = 'Switch to Simple View';
 
-            // Show layer checkboxes, hide time controls
+            // Show layer checkboxes, hide time controls and legend
             if (detailedLayers) {
                 detailedLayers.classList.remove('hidden');
             }
             if (timeControls) {
                 timeControls.classList.add('hidden');
+            }
+            if (colorLegend) {
+                colorLegend.classList.add('hidden');
             }
 
             // Apply zone filter (respects dropdown selection)
@@ -662,12 +678,15 @@ export class SmartViewController {
             this.currentMode = 'simple';
             button.textContent = 'Switch to Detailed View';
 
-            // Hide layer checkboxes, show time controls
+            // Hide layer checkboxes, show time controls and legend
             if (detailedLayers) {
                 detailedLayers.classList.add('hidden');
             }
             if (timeControls) {
                 timeControls.classList.remove('hidden');
+            }
+            if (colorLegend) {
+                colorLegend.classList.remove('hidden');
             }
 
             // Hide extra layers, show only street sweeping and RPP

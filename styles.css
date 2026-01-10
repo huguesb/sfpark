@@ -747,6 +747,32 @@ body {
     border-color: var(--primary-color);
 }
 
+/* Color legend for simple view */
+.color-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border-color);
+    margin-top: 4px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.legend-color {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid rgba(0,0,0,0.2);
+    flex-shrink: 0;
+}
+
 #rpp-zone-select {
     flex: 1;
     min-width: 150px;
