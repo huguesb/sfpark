@@ -9,7 +9,7 @@ export class SmartViewController {
         this.uiController = uiController;
         this.currentMode = 'simple';  // 'simple' or 'detailed'
         this.selectedZone = null;
-        this.predictedDay = null;  // null = use current day
+        this.predictedDate = null;  // Date object for the selected date
         this.predictedTime = null;  // null = use current time
 
         this.initializeControls();
@@ -47,22 +47,13 @@ export class SmartViewController {
                 </div>
                 <div class="control-row time-controls" id="simple-time-controls">
                     <label class="time-label">Safe to park:</label>
-                    <select id="predict-day">
-                        <option value="0">Sun</option>
-                        <option value="1">Mon</option>
-                        <option value="2">Tue</option>
-                        <option value="3">Wed</option>
-                        <option value="4">Thu</option>
-                        <option value="5">Fri</option>
-                        <option value="6">Sat</option>
-                    </select>
+                    <div class="date-picker-group">
+                        <button type="button" id="btn-today" class="date-quick-btn active" title="Today">Today</button>
+                        <button type="button" id="btn-tomorrow" class="date-quick-btn" title="Tomorrow">Tomorrow</button>
+                        <input type="date" id="predict-date" class="date-picker" title="Pick a date" />
+                        <span id="holiday-indicator" class="holiday-indicator hidden" title="Street cleaning holiday"></span>
+                    </div>
                     <input type="time" id="predict-time" />
-                    <button type="button" id="time-reset-btn" class="time-reset-btn" title="Reset to current time">
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M2 8a6 6 0 1 1 1.5 4"/>
-                            <path d="M2 12V8h4"/>
-                        </svg>
-                    </button>
                 </div>
 
                 <!-- Color legend (only visible in simple mode) -->
@@ -221,26 +212,74 @@ export class SmartViewController {
         });
 
         // Time prediction controls
-        const predictDay = document.getElementById('predict-day');
+        const btnToday = document.getElementById('btn-today');
+        const btnTomorrow = document.getElementById('btn-tomorrow');
+        const predictDate = document.getElementById('predict-date');
         const predictTime = document.getElementById('predict-time');
-        const resetBtn = document.getElementById('time-reset-btn');
 
         // Initialize to current time
         this.resetToCurrentTime();
 
-        predictDay.addEventListener('change', (e) => {
-            this.setPredictedTime(parseInt(e.target.value), predictTime.value);
+        // Today button
+        btnToday.addEventListener('click', () => {
+            this.setToToday();
+            this.updateQuickButtonState('today');
         });
 
+        // Tomorrow button
+        btnTomorrow.addEventListener('click', () => {
+            this.setToTomorrow();
+            this.updateQuickButtonState('tomorrow');
+        });
+
+        // Date picker change
+        predictDate.addEventListener('change', (e) => {
+            if (e.target.value) {
+                // Parse the date string (YYYY-MM-DD) as local date
+                const [year, month, day] = e.target.value.split('-').map(Number);
+                const date = new Date(year, month - 1, day);
+                this.setPredictedDateTime(date, predictTime.value);
+                this.updateQuickButtonState('custom');
+            }
+        });
+
+        // Time picker change
         predictTime.addEventListener('change', (e) => {
-            this.setPredictedTime(parseInt(predictDay.value), e.target.value);
+            this.setPredictedDateTime(this.predictedDate, e.target.value);
         });
+    }
 
-        // Reset button handler
-        resetBtn.addEventListener('click', () => {
-            this.resetToCurrentTime();
-            this.refreshStreetSweeping();
-        });
+    /**
+     * Update quick button active state
+     * @param {string} selected 'today', 'tomorrow', or 'custom'
+     */
+    updateQuickButtonState(selected) {
+        const btnToday = document.getElementById('btn-today');
+        const btnTomorrow = document.getElementById('btn-tomorrow');
+
+        btnToday.classList.toggle('active', selected === 'today');
+        btnTomorrow.classList.toggle('active', selected === 'tomorrow');
+    }
+
+    /**
+     * Set date to today
+     */
+    setToToday() {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const hours = String(now.getHours()).padStart(2, '0');
+        const minutes = String(now.getMinutes()).padStart(2, '0');
+        this.setPredictedDateTime(today, `${hours}:${minutes}`);
+    }
+
+    /**
+     * Set date to tomorrow
+     */
+    setToTomorrow() {
+        const now = new Date();
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        // Keep current time setting when switching to tomorrow
+        this.setPredictedDateTime(tomorrow, this.predictedTime);
     }
 
     /**
@@ -248,33 +287,101 @@ export class SmartViewController {
      */
     resetToCurrentTime() {
         const now = new Date();
-        const predictDay = document.getElementById('predict-day');
+        const predictDate = document.getElementById('predict-date');
         const predictTime = document.getElementById('predict-time');
 
-        predictDay.value = String(now.getDay());
+        // Set date picker to today
+        const dateStr = this.formatDateForInput(now);
+        predictDate.value = dateStr;
+
+        // Set time picker to current time
         const hours = String(now.getHours()).padStart(2, '0');
         const minutes = String(now.getMinutes()).padStart(2, '0');
         predictTime.value = `${hours}:${minutes}`;
 
-        this.predictedDay = now.getDay();
+        // Store as Date object (date only, no time component for comparison)
+        this.predictedDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         this.predictedTime = `${hours}:${minutes}`;
+
+        // Update quick button state
+        this.updateQuickButtonState('today');
+
+        // Update holiday indicator
+        this.updateHolidayIndicator(this.predictedDate);
 
         // Update cached values for color calculations
         this._cacheCurrentTime();
     }
 
     /**
-     * Set predicted time for smart view
-     * @param {number} dayValue Day of week (0-6)
+     * Format a Date object for the date input (YYYY-MM-DD)
+     * @param {Date} date Date to format
+     * @returns {string} Formatted date string
+     */
+    formatDateForInput(date) {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    }
+
+    /**
+     * Set predicted date and time for smart view
+     * @param {Date} date Date object
      * @param {string} timeValue Time in HH:MM format
      */
-    setPredictedTime(dayValue, timeValue) {
-        this.predictedDay = dayValue;
+    setPredictedDateTime(date, timeValue) {
+        this.predictedDate = date;
         this.predictedTime = timeValue;
+
+        // Update date picker display
+        const predictDate = document.getElementById('predict-date');
+        const predictTime = document.getElementById('predict-time');
+        predictDate.value = this.formatDateForInput(date);
+        predictTime.value = timeValue;
+
+        // Update holiday indicator
+        this.updateHolidayIndicator(date);
 
         // Update cached values and refresh colors
         this._cacheCurrentTime();
         this.refreshStreetSweeping();
+    }
+
+    /**
+     * Update the holiday indicator based on selected date
+     * @param {Date} date Selected date
+     */
+    updateHolidayIndicator(date) {
+        const indicator = document.getElementById('holiday-indicator');
+        if (!indicator) return;
+
+        if (this.isHoliday(date)) {
+            const holidayName = this.getHolidayName(date);
+            indicator.textContent = holidayName;
+            indicator.title = `${holidayName} - Regular street cleaning suspended`;
+            indicator.classList.remove('hidden');
+        } else {
+            indicator.classList.add('hidden');
+        }
+    }
+
+    /**
+     * Get the name of a holiday for a given date
+     * @param {Date} date Date to check
+     * @returns {string} Holiday name or empty string
+     */
+    getHolidayName(date) {
+        const month = date.getMonth();
+        const day = date.getDate();
+
+        if (month === 0 && day === 1) return "New Year's Day";
+        if (month === 11 && day === 25) return "Christmas";
+        if (month === 10) {
+            const thanksgiving = this.getThanksgiving(date.getFullYear());
+            if (day === thanksgiving.getDate()) return "Thanksgiving";
+        }
+        return "";
     }
 
     /**
@@ -283,8 +390,17 @@ export class SmartViewController {
      */
     isShowingCurrentTime() {
         const now = new Date();
-        return this.predictedDay === now.getDay() &&
-               this.predictedTime === `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+        // Check if same date
+        const sameDate = this.predictedDate &&
+                         this.predictedDate.getTime() === today.getTime();
+
+        // Check if same time (to the minute)
+        const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const sameTime = this.predictedTime === currentTime;
+
+        return sameDate && sameTime;
     }
 
     /**
@@ -404,21 +520,21 @@ export class SmartViewController {
     /**
      * Get smart date-aware color for street sweeping
      *
-     * Uses pre-parsed integer values from the proxy (no regex parsing needed):
-     * - dayIndex: 0=Sunday, 1=Monday, ..., 6=Saturday
-     * - startMin: minutes since midnight (e.g., 540 = 9:00 AM)
-     * - endMin: minutes since midnight (e.g., 1080 = 6:00 PM)
+     * Uses pre-parsed integer values from the proxy (slim keys):
+     * - d: dayIndex (0=Sunday, 1=Monday, ..., 6=Saturday)
+     * - s: startMin (minutes since midnight, e.g., 540 = 9:00 AM)
+     * - e: endMin (minutes since midnight, e.g., 1080 = 6:00 PM)
      *
      * Falls back to string parsing for legacy data format.
      *
-     * @param {Object} props Feature properties
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} Color hex code
      */
     getSmartSweepingColor(props) {
-        // Check for pre-processed format (integers)
-        const hasPreparsed = typeof props.dayIndex === 'number' &&
-                             typeof props.startMin === 'number' &&
-                             typeof props.endMin === 'number';
+        // Check for slim format (integers with slim keys)
+        const hasPreparsed = typeof props.d === 'number' &&
+                             typeof props.s === 'number' &&
+                             typeof props.e === 'number';
 
         if (hasPreparsed) {
             return this.getSmartSweepingColorFast(props);
@@ -429,20 +545,27 @@ export class SmartViewController {
     }
 
     /**
-     * Fast color calculation using pre-parsed integers
+     * Fast color calculation using pre-parsed integers (slim keys)
      * Returns color based on when street cleaning happens:
      *   Red:    Street cleaning NOW (in progress)
      *   Orange: Street cleaning later today (upcoming)
      *   Yellow: Street cleaning tomorrow
      *   Green:  Already done today, or not until day after tomorrow
      *
+     * Holiday handling (day index 7):
+     *   - On holidays: Holiday schedules (d=7) are active, regular schedules are suspended
+     *   - On non-holidays: Holiday schedules are inactive (green), regular schedules apply
+     *
      * Uses cached time values from _cacheCurrentTime() for performance.
      *
-     * @param {Object} props Feature properties with pre-parsed values
+     * @param {Object} props Feature properties with slim keys (d, s, e)
      * @returns {string} Color hex code
      */
     getSmartSweepingColorFast(props) {
-        const { dayIndex, startMin, endMin } = props;
+        // Slim keys: d=dayIndex, s=startMin, e=endMin
+        const dayIndex = props.d;
+        const startMin = props.s;
+        const endMin = props.e;
 
         // Validate required fields
         if (dayIndex === undefined || startMin === undefined || endMin === undefined) {
@@ -450,10 +573,44 @@ export class SmartViewController {
         }
 
         // Use cached time values (set by _cacheCurrentTime before refresh loop)
-        // Fallback to predictedDay/Time if cache not yet initialized
-        const currentDayIndex = this._cachedDayIndex ?? this.predictedDay;
+        // Fallback to predictedDate if cache not yet initialized
+        const currentDayIndex = this._cachedDayIndex ?? this.predictedDate?.getDay() ?? new Date().getDay();
         const currentMinutes = this._cachedMinutes ?? 0;
-        const tomorrowDayIndex = this._cachedTomorrowIndex ?? ((this.predictedDay + 1) % 7);
+        const tomorrowDayIndex = this._cachedTomorrowIndex ?? ((currentDayIndex + 1) % 7);
+        const todayIsHoliday = this._cachedTodayIsHoliday ?? false;
+        const tomorrowIsHoliday = this._cachedTomorrowIsHoliday ?? false;
+
+        const isHolidaySchedule = dayIndex === 7;
+
+        // Holiday logic: Holiday schedules only apply on holidays
+        if (isHolidaySchedule) {
+            if (todayIsHoliday) {
+                // Today is a holiday: check Holiday schedule time window
+                if (currentMinutes >= startMin && currentMinutes < endMin) {
+                    return '#ff0000';  // Red: Holiday cleaning NOW
+                }
+                if (currentMinutes < startMin) {
+                    return '#ffa500';  // Orange: Holiday cleaning later today
+                }
+                return '#00ff00';  // Green: Holiday cleaning already done
+            }
+            if (tomorrowIsHoliday) {
+                return '#ffff00';  // Yellow: Holiday cleaning tomorrow
+            }
+            // Not a holiday today or tomorrow: Holiday schedule doesn't apply
+            return '#00ff00';  // Green: No holiday cleaning scheduled
+        }
+
+        // Regular schedule logic (non-holiday features)
+        // On holidays, regular cleaning is suspended
+        if (todayIsHoliday && dayIndex === currentDayIndex) {
+            // Today is a holiday but this is a regular schedule - no cleaning today
+            return '#00ff00';  // Green: Holiday, regular cleaning suspended
+        }
+        if (tomorrowIsHoliday && dayIndex === tomorrowDayIndex) {
+            // Tomorrow is a holiday - regular cleaning suspended
+            return '#00ff00';  // Green: Tomorrow is holiday, regular cleaning suspended
+        }
 
         // Same day as sweeping
         if (dayIndex === currentDayIndex) {
@@ -482,7 +639,7 @@ export class SmartViewController {
      * Legacy color calculation using string parsing
      * Used as fallback when direct API data is used instead of proxy.
      * Converts to integer format and delegates to fast calculation.
-     * @param {Object} props Feature properties with string values
+     * @param {Object} props Feature properties with string values (weekday, fromhour, tohour)
      * @returns {string} Color hex code
      */
     getSmartSweepingColorLegacy(props) {
@@ -508,12 +665,12 @@ export class SmartViewController {
             return '#808080';  // Gray: Invalid time
         }
 
-        // Delegate to fast calculation
-        return this.getSmartSweepingColorFast({ dayIndex, startMin, endMin });
+        // Delegate to fast calculation using slim key format
+        return this.getSmartSweepingColorFast({ d: dayIndex, s: startMin, e: endMin });
     }
 
     /**
-     * Convert day name to index (0=Sunday, 6=Saturday)
+     * Convert day name to index (0=Sunday, 6=Saturday, 7=Holiday)
      * @param {string} dayName Day name (full or abbreviated)
      * @returns {number} Day index or -1 if invalid
      */
@@ -525,7 +682,8 @@ export class SmartViewController {
             'wed': 3, 'wednesday': 3,
             'thu': 4, 'thursday': 4,
             'fri': 5, 'friday': 5,
-            'sat': 6, 'saturday': 6
+            'sat': 6, 'saturday': 6,
+            'hol': 7, 'holiday': 7
         };
         const key = dayName.toLowerCase().substring(0, 3);
         return days[key] !== undefined ? days[key] : -1;
@@ -582,6 +740,62 @@ export class SmartViewController {
     getDayAbbrev(dayNum) {
         const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         return days[dayNum];
+    }
+
+    // =========================================================================
+    // Holiday Detection
+    // SF street cleaning is suspended on: New Year's Day, Thanksgiving, Christmas
+    // Streets with "Holiday" schedules are cleaned on these days at special times
+    // =========================================================================
+
+    /**
+     * Check if a date is a SF street cleaning holiday
+     * Holidays: New Year's Day (Jan 1), Thanksgiving (4th Thu Nov), Christmas (Dec 25)
+     * @param {Date} date Date to check
+     * @returns {boolean} True if date is a street cleaning holiday
+     */
+    isHoliday(date) {
+        const month = date.getMonth(); // 0-indexed
+        const day = date.getDate();
+
+        // New Year's Day: January 1
+        if (month === 0 && day === 1) return true;
+
+        // Christmas: December 25
+        if (month === 11 && day === 25) return true;
+
+        // Thanksgiving: 4th Thursday of November
+        if (month === 10) {
+            const thanksgiving = this.getThanksgiving(date.getFullYear());
+            if (day === thanksgiving.getDate()) return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Get the date of Thanksgiving for a given year (4th Thursday of November)
+     * @param {number} year Full year (e.g., 2026)
+     * @returns {Date} Thanksgiving date
+     */
+    getThanksgiving(year) {
+        // Start with November 1
+        const nov1 = new Date(year, 10, 1);
+        // Find day of week (0=Sun, 4=Thu)
+        const dayOfWeek = nov1.getDay();
+        // Calculate first Thursday
+        const firstThursday = dayOfWeek <= 4 ? (4 - dayOfWeek + 1) : (11 - dayOfWeek + 1);
+        // 4th Thursday is 3 weeks later
+        return new Date(year, 10, firstThursday + 21);
+    }
+
+    /**
+     * Check if a day index represents a holiday schedule
+     * @param {number} dayIndex Day index from feature properties
+     * @returns {boolean} True if dayIndex is 7 (Holiday)
+     */
+    isHolidaySchedule(dayIndex) {
+        return dayIndex === 7;
     }
 
     /**
@@ -782,12 +996,19 @@ export class SmartViewController {
      * per-feature color calculation entirely and apply green directly.
      * This reduces color calculation from ~38K features to ~11K (today + tomorrow).
      *
+     * Holiday handling:
+     *   - Day bucket "7" contains Holiday schedules
+     *   - On holidays: bucket 7 needs time check, regular today/tomorrow buckets are green
+     *   - On non-holidays: bucket 7 is green (inactive)
+     *
      * @param {L.LayerGroup} layer Leaflet layer group
      * @param {Object} dayBuckets Day bucket metadata with start/end indices
      */
     _refreshWithDayBuckets(layer, dayBuckets) {
         const currentDayKey = String(this._cachedDayIndex);
         const tomorrowDayKey = String(this._cachedTomorrowIndex);
+        const todayIsHoliday = this._cachedTodayIsHoliday ?? false;
+        const tomorrowIsHoliday = this._cachedTomorrowIsHoliday ?? false;
 
         // Pre-fetch pooled styles for bulk assignment (no allocation during loop)
         const greenStyle = this.layerManager.getPooledSweepingStyle('#00ff00');
@@ -805,8 +1026,36 @@ export class SmartViewController {
             const { start, end } = range;
 
             // Determine color strategy for this bucket
-            if (dayKey === currentDayKey) {
-                // Today's features: need per-feature time check
+            let needsTimeCheck = false;
+            let bulkStyle = greenStyle;
+
+            if (dayKey === '7') {
+                // Holiday bucket: only active on holidays
+                if (todayIsHoliday) {
+                    needsTimeCheck = true;  // Per-feature time check
+                } else if (tomorrowIsHoliday) {
+                    bulkStyle = yellowStyle;  // Holiday cleaning tomorrow
+                }
+                // Otherwise: green (no holiday today/tomorrow)
+            } else if (dayKey === currentDayKey) {
+                if (todayIsHoliday) {
+                    bulkStyle = greenStyle;  // Holiday today, regular cleaning suspended
+                } else {
+                    needsTimeCheck = true;  // Normal today: per-feature time check
+                }
+            } else if (dayKey === tomorrowDayKey) {
+                if (tomorrowIsHoliday) {
+                    bulkStyle = greenStyle;  // Holiday tomorrow, regular cleaning suspended
+                } else {
+                    bulkStyle = yellowStyle;  // Normal tomorrow warning
+                }
+            } else if (dayKey === 'n') {
+                bulkStyle = grayStyle;  // No day info
+            }
+            // All other days: green (default)
+
+            if (needsTimeCheck) {
+                // Per-feature time check needed
                 for (let i = start; i < end && i < sublayers.length; i++) {
                     const sublayer = sublayers[i];
                     if (!sublayer?.feature) continue;
@@ -815,14 +1064,11 @@ export class SmartViewController {
                     todayCount++;
                 }
             } else {
-                // Other days: bulk assign without per-feature calculation
-                const style = dayKey === tomorrowDayKey ? yellowStyle :
-                              dayKey === 'n' ? grayStyle : greenStyle;
-
+                // Bulk assign without per-feature calculation
                 for (let i = start; i < end && i < sublayers.length; i++) {
                     const sublayer = sublayers[i];
                     if (!sublayer?.feature) continue;
-                    sublayer.setStyle(style);
+                    sublayer.setStyle(bulkStyle);
                     bulkCount++;
                 }
             }
@@ -837,9 +1083,19 @@ export class SmartViewController {
      */
     _cacheCurrentTime() {
         const [hours, minutes] = this.predictedTime.split(':').map(Number);
-        this._cachedDayIndex = this.predictedDay;
         this._cachedMinutes = hours * 60 + minutes;
-        this._cachedTomorrowIndex = (this.predictedDay + 1) % 7;
+
+        // Use the selected date directly
+        const selectedDate = this.predictedDate;
+        this._cachedDayIndex = selectedDate.getDay();
+        this._cachedTomorrowIndex = (selectedDate.getDay() + 1) % 7;
+
+        // Cache the selected date and tomorrow for holiday checks
+        const tomorrow = new Date(selectedDate);
+        tomorrow.setDate(tomorrow.getDate() + 1);
+
+        this._cachedTodayIsHoliday = this.isHoliday(selectedDate);
+        this._cachedTomorrowIsHoliday = this.isHoliday(tomorrow);
     }
 
     /**

@@ -914,12 +914,79 @@ body {
     white-space: nowrap;
 }
 
-#predict-day {
-    min-width: 70px;
-    padding: 4px 8px;
-    font-size: 14px;
+/* Date picker group with Today/Tomorrow buttons */
+.date-picker-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.date-quick-btn {
+    padding: 4px 10px;
+    font-size: 13px;
+    font-weight: 500;
+    background: var(--bg-gray);
     border: 1px solid var(--border-color);
     border-radius: 4px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    transition: all 0.15s;
+    white-space: nowrap;
+}
+
+.date-quick-btn:hover {
+    background: #e5e7eb;
+    border-color: #9ca3af;
+}
+
+.date-quick-btn.active {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+    color: white;
+}
+
+.date-quick-btn.active:hover {
+    background: #2563eb;
+}
+
+.date-picker {
+    width: 130px;
+    padding: 4px 6px;
+    font-size: 13px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.date-picker:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+}
+
+/* Holiday indicator badge */
+.holiday-indicator {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: #b45309;
+    background: #fef3c7;
+    border: 1px solid #f59e0b;
+    border-radius: 12px;
+    white-space: nowrap;
+}
+
+.holiday-indicator::before {
+    content: "🎄";
+    margin-right: 4px;
+    font-size: 10px;
+}
+
+.holiday-indicator.hidden {
+    display: none;
 }
 
 #predict-time {
@@ -928,31 +995,6 @@ body {
     font-size: 14px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
-}
-
-.time-reset-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    background: var(--bg-gray);
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    cursor: pointer;
-    color: var(--text-secondary);
-    transition: all 0.2s;
-}
-
-.time-reset-btn:hover {
-    background: var(--primary-color);
-    border-color: var(--primary-color);
-    color: white;
-}
-
-.time-reset-btn:active {
-    transform: scale(0.95);
 }
 
 /* Detailed Layers Section - Compact */
@@ -1086,23 +1128,35 @@ body {
         font-size: 12px;
     }
 
-    #predict-day,
+    .date-picker-group {
+        gap: 3px;
+    }
+
+    .date-quick-btn {
+        padding: 3px 8px;
+        font-size: 12px;
+    }
+
+    .date-picker {
+        width: 110px;
+        font-size: 12px;
+        padding: 3px 4px;
+    }
+
+    .holiday-indicator {
+        padding: 1px 6px;
+        font-size: 10px;
+    }
+
+    .holiday-indicator::before {
+        font-size: 9px;
+        margin-right: 2px;
+    }
+
     #predict-time {
-        min-width: 60px;
+        min-width: 70px;
         font-size: 12px;
         padding: 3px 6px;
-    }
-
-    .time-reset-btn {
-        width: 24px;
-        height: 24px;
-        min-width: 24px;
-        min-height: 24px;
-    }
-
-    .time-reset-btn svg {
-        width: 14px;
-        height: 14px;
     }
 
     /* Detailed layers even more compact on mobile */

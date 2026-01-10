@@ -501,8 +501,9 @@ export class DataLoader {
      * Convert day-bucketed street sweeping format to GeoJSON
      * Stores the day buckets for efficient color calculation
      *
-     * Note: Human-readable values (weekday, fromhour, tohour) are NOT stored here.
-     * They are derived on-demand in popup handlers to avoid 114K string allocations.
+     * OPTIMIZATION: We reuse the slim feature objects directly as properties
+     * instead of creating new objects. This eliminates ~38K object allocations.
+     * Code that accesses properties uses slim keys (d, s, e, n, sd) directly.
      *
      * @param {Object} bucketedData Object with day keys ("0"-"6", "n")
      * @returns {Object} GeoJSON-like FeatureCollection with _dayBuckets metadata
@@ -519,17 +520,12 @@ export class DataLoader {
             const startIndex = allFeatures.length;
 
             for (const f of features) {
-                // Only store essential data - human-readable strings derived on-demand in popups
+                // Reuse slim object directly as properties (no new object allocation!)
+                // Slim keys: d=dayIndex, s=startMin, e=endMin, n=streetName, sd=side
                 allFeatures.push({
                     type: 'Feature',
                     geometry: { type: 'LineString', coordinates: f.c },
-                    properties: {
-                        dayIndex: f.d,      // For color calculation
-                        startMin: f.s,      // For color calculation
-                        endMin: f.e,        // For color calculation
-                        streetName: f.n,    // For popup
-                        side: f.sd          // For popup + line offset
-                    }
+                    properties: f
                 });
             }
 
@@ -550,7 +546,14 @@ export class DataLoader {
 
     /**
      * Convert slim format features to GeoJSON-compatible format
-     * Note: For streetSweeping, human-readable values are derived on-demand in popups
+     *
+     * OPTIMIZATION: We reuse the slim feature objects directly as properties
+     * instead of creating new objects. Code uses slim keys directly:
+     *   Street sweeping: d, s, e, n, sd
+     *   Parking meters: n, r, a, mt
+     *   RPP zones: z, hr
+     *   Blue zones: ad, lg, dt, sl
+     *
      * @param {string} layerName Layer name
      * @param {Array} features Slim format features
      * @returns {Object} GeoJSON-like FeatureCollection
@@ -560,35 +563,11 @@ export class DataLoader {
 
         const converted = features.map(f => {
             const geomType = geomTypes[f.g] || f.g;
-            const props = {};
-
-            // Map slim keys to full property names based on layer
-            if (layerName === 'streetSweeping') {
-                // Only store integers - human-readable derived on-demand in popup
-                if (f.d !== undefined) props.dayIndex = f.d;
-                if (f.s !== undefined) props.startMin = f.s;
-                if (f.e !== undefined) props.endMin = f.e;
-                if (f.n) props.streetName = f.n;
-                if (f.sd) props.side = f.sd;
-            } else if (layerName === 'parkingMeters') {
-                if (f.n) props.streetName = f.n;
-                if (f.r) props.rates = f.r;
-                if (f.a !== undefined) props.active = f.a;
-                if (f.mt) props.meterType = f.mt;
-            } else if (layerName === 'rppZones') {
-                if (f.z) props.zone = f.z;
-                if (f.hr !== undefined) props.hrLimit = f.hr;
-            } else if (layerName === 'blueZones') {
-                if (f.ad) props.address = f.ad;
-                if (f.lg) props.legend = f.lg;
-                if (f.dt) props.siteDetail = f.dt;
-                if (f.sl !== undefined) props.spaceLength = f.sl;
-            }
-
+            // Reuse slim object directly as properties (no new object allocation!)
             return {
                 type: 'Feature',
                 geometry: { type: geomType, coordinates: f.c },
-                properties: props
+                properties: f
             };
         });
 

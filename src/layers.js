@@ -74,11 +74,11 @@ function getPooledSweepingStyle(color, zoomBucket) {
 // On-demand formatting helpers (called only when popup opens, not for all 38K features)
 // ============================================================================
 
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Holiday'];
 
 /**
  * Format day index to weekday name
- * @param {number} dayIndex 0-6 (Sunday-Saturday)
+ * @param {number} dayIndex 0-6 (Sunday-Saturday), 7 (Holiday)
  * @returns {string} Weekday name or empty string
  */
 function formatDayName(dayIndex) {
@@ -420,12 +420,13 @@ export class LayerManager {
 
     /**
      * Offset line coordinates to show both sides of street as parallel lines
+     * Uses slim key: sd=side
      * @param {Array} coords GeoJSON coordinate array [[lng, lat], ...]
-     * @param {Object} feature GeoJSON feature
+     * @param {Object} feature GeoJSON feature (slim format)
      * @returns {Array} GeoJSON coordinate array [[lng, lat], ...]
      */
     offsetLineForSide(coords, feature) {
-        const side = feature.properties.side; // 'L' or 'R'
+        const side = feature.properties.sd; // 'L' or 'R' (slim key)
         const offsetMeters = 3; // 3 meters offset from centerline
 
         // If no side info or only 1 point, return as-is
@@ -618,26 +619,26 @@ export class LayerManager {
 
     /**
      * Get color for street sweeping based on day of week
-     * @param {Object} props Feature properties
+     * Uses slim key: d=dayIndex (0=Sunday, 1=Monday, ..., 6=Saturday, 7=Holiday)
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} Color hex code
      */
     getStreetSweepingColor(props) {
-        const dayColors = {
-            'Mon': '#e6194B',      // Red
-            'Tue': '#f58231',      // Orange
-            'Wed': '#ffe119',      // Yellow
-            'Thu': '#3cb44b',      // Green
-            'Fri': '#4363d8',      // Blue
-            'Sat': '#911eb4',      // Purple
-            'Sun': '#f032e6',      // Magenta
-            'Hol': '#888888'       // Gray for Holiday
-        };
+        // Colors indexed by dayIndex (0=Sun, 1=Mon, ..., 6=Sat, 7=Holiday)
+        const dayColors = [
+            '#f032e6',      // 0 = Sunday - Magenta
+            '#e6194B',      // 1 = Monday - Red
+            '#f58231',      // 2 = Tuesday - Orange
+            '#ffe119',      // 3 = Wednesday - Yellow
+            '#3cb44b',      // 4 = Thursday - Green
+            '#4363d8',      // 5 = Friday - Blue
+            '#911eb4',      // 6 = Saturday - Purple
+            '#00ced1'       // 7 = Holiday - Dark Turquoise
+        ];
 
-        // SF data uses abbreviated day names: Mon, Tues, Wed, Thu, Fri, Sat, Sun, Holiday
-        const weekday = props.weekday;
-        if (weekday) {
-            const day = weekday.substring(0, 3);
-            return dayColors[day] || '#888888';
+        const dayIndex = props.d;
+        if (dayIndex !== undefined && dayIndex >= 0 && dayIndex <= 7) {
+            return dayColors[dayIndex];
         }
 
         return '#888888';  // Gray for missing data
@@ -645,11 +646,12 @@ export class LayerManager {
 
     /**
      * Get color for RPP zone
-     * @param {Object} props Feature properties
+     * Uses slim key: z=zone
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} Color hex code
      */
     getRPPZoneColor(props) {
-        return this.getZoneColorByName(props.zone);
+        return this.getZoneColorByName(props.z);
     }
 
     /**
@@ -724,7 +726,7 @@ export class LayerManager {
         if (layerName === 'parkingRegulations') {
             // Zones: Use click/tap for popup (works on mobile and desktop)
             layer.on('click', (e) => {
-                console.log('Zone click event fired', feature.properties.zone);
+                console.log('Zone click event fired', feature.properties.z);
 
                 // Don't show popup for filtered-out zones
                 if (layer._isFiltered) {
@@ -732,8 +734,8 @@ export class LayerManager {
                     return;
                 }
 
-                // Get zone color for border styling
-                const zoneColor = this.getZoneColorByName(feature.properties.zone);
+                // Get zone color for border styling (slim key: z=zone)
+                const zoneColor = this.getZoneColorByName(feature.properties.z);
 
                 // Create popup content with zone color
                 const content = this.createZoneHoverPopup(feature.properties, zoneColor);
@@ -838,27 +840,29 @@ export class LayerManager {
 
     /**
      * Create popup for parking regulations
-     * @param {Object} props Feature properties
+     * Uses slim keys: z=zone, hr=hrLimit
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} HTML content
      */
     createRegulationsPopup(props) {
         return `
             <div class="popup-content">
-                <h3>Residential Parking Permit Zone ${props.zone || ''}</h3>
-                ${props.hrLimit ? `<p><strong>Time Limit:</strong> ${props.hrLimit} hour${props.hrLimit > 1 ? 's' : ''}</p>` : ''}
+                <h3>Residential Parking Permit Zone ${props.z || ''}</h3>
+                ${props.hr ? `<p><strong>Time Limit:</strong> ${props.hr} hour${props.hr > 1 ? 's' : ''}</p>` : ''}
             </div>
         `;
     }
 
     /**
      * Create compact hover popup for zones
-     * @param {Object} props Feature properties
+     * Uses slim keys: z=zone, hr=hrLimit
+     * @param {Object} props Feature properties (slim format)
      * @param {string} zoneColor Color for the zone border
      * @returns {string} HTML content
      */
     createZoneHoverPopup(props, zoneColor) {
-        const zoneName = props.zone;
-        const timeLimit = props.hrLimit ? `${props.hrLimit}hr limit` : '';
+        const zoneName = props.z;
+        const timeLimit = props.hr ? `${props.hr}hr limit` : '';
 
         return `
             <div class="zone-hover-popup" style="border-color: ${zoneColor}">
@@ -870,20 +874,20 @@ export class LayerManager {
 
     /**
      * Create popup for street sweeping
-     * Derives human-readable values on-demand from integer properties
-     * @param {Object} props Feature properties
+     * Uses slim keys: n=streetName, d=dayIndex, s=startMin, e=endMin
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} HTML content
      */
     createSweepingPopup(props) {
-        const day = formatDayName(props.dayIndex);
-        const fromHour = formatTime(props.startMin);
-        const toHour = formatTime(props.endMin);
+        const day = formatDayName(props.d);
+        const fromHour = formatTime(props.s);
+        const toHour = formatTime(props.e);
         const timeRange = fromHour || toHour ? `${fromHour} - ${toHour}` : '';
 
         return `
             <div class="popup-content">
                 <h3>Street Cleaning</h3>
-                ${props.streetName ? `<p><strong>Street:</strong> ${props.streetName}</p>` : ''}
+                ${props.n ? `<p><strong>Street:</strong> ${props.n}</p>` : ''}
                 ${day ? `<p><strong>Day:</strong> ${day}</p>` : ''}
                 ${timeRange ? `<p><strong>Time:</strong> ${timeRange}</p>` : ''}
             </div>
@@ -892,17 +896,18 @@ export class LayerManager {
 
     /**
      * Create popup for blue zone (accessible parking)
-     * @param {Object} props Feature properties
+     * Uses slim keys: ad=address, dt=siteDetail, lg=legend, sl=spaceLength
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} HTML content
      */
     createBlueZonePopup(props) {
         return `
             <div class="popup-content">
                 <h3>Accessible Parking (Blue Zone)</h3>
-                ${props.address ? `<p><strong>Address:</strong> ${props.address}</p>` : ''}
-                ${props.siteDetail ? `<p><strong>Location:</strong> ${props.siteDetail}</p>` : ''}
-                ${props.legend ? `<p><strong>Sign:</strong> ${props.legend}</p>` : ''}
-                ${props.spaceLength ? `<p><strong>Space Length:</strong> ${props.spaceLength} ft</p>` : ''}
+                ${props.ad ? `<p><strong>Address:</strong> ${props.ad}</p>` : ''}
+                ${props.dt ? `<p><strong>Location:</strong> ${props.dt}</p>` : ''}
+                ${props.lg ? `<p><strong>Sign:</strong> ${props.lg}</p>` : ''}
+                ${props.sl ? `<p><strong>Space Length:</strong> ${props.sl} ft</p>` : ''}
             </div>
         `;
     }
@@ -911,23 +916,25 @@ export class LayerManager {
      * Create compact popup for street features (sweeping, blue zones)
      * Single-line dense format with color bar, matching zone popup style
      *
-     * Note: For street sweeping, human-readable day/time values are derived
-     * on-demand here (not pre-computed) to avoid 114K string allocations.
+     * Uses slim property keys directly (no remapping):
+     *   Street sweeping: n=streetName, d=dayIndex, s=startMin, e=endMin, sd=side
+     *   Blue zones: ad=address, dt=siteDetail, sl=spaceLength
      *
      * @param {string} layerName Name of the layer
-     * @param {Object} props Feature properties
+     * @param {Object} props Feature properties (slim format)
      * @param {string} color Feature color for the left border
      * @returns {string} HTML content
      */
     createCompactStreetPopup(layerName, props, color) {
         if (layerName === 'streetSweeping') {
-            const streetName = props.streetName || 'Street Cleaning';
-            // Derive human-readable values on-demand (not pre-stored)
-            const day = formatDayName(props.dayIndex);
-            const fromHour = formatTime(props.startMin);
-            const toHour = formatTime(props.endMin);
+            // Slim keys: n=streetName, d=dayIndex, s=startMin, e=endMin, sd=side
+            const streetName = props.n || 'Street Cleaning';
+            // Derive human-readable values on-demand
+            const day = formatDayName(props.d);
+            const fromHour = formatTime(props.s);
+            const toHour = formatTime(props.e);
             const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
-            const side = props.side === 'L' ? 'Left' : props.side === 'R' ? 'Right' : '';
+            const side = props.sd === 'L' ? 'Left' : props.sd === 'R' ? 'Right' : '';
 
             // Combine info on one line: "Street Name · Day · Time · Side"
             const info = [day, timeRange, side].filter(Boolean).join(' · ');
@@ -939,9 +946,10 @@ export class LayerManager {
                 </div>
             `;
         } else if (layerName === 'blueZones') {
-            const address = props.address || 'Blue Zone';
-            const detail = props.siteDetail || '';
-            const length = props.spaceLength ? `${props.spaceLength}ft` : '';
+            // Slim keys: ad=address, dt=siteDetail, sl=spaceLength
+            const address = props.ad || 'Blue Zone';
+            const detail = props.dt || '';
+            const length = props.sl ? `${props.sl}ft` : '';
 
             const info = [detail, length].filter(Boolean).join(' · ');
 
@@ -959,16 +967,17 @@ export class LayerManager {
 
     /**
      * Create popup for parking meter
-     * @param {Object} props Feature properties
+     * Uses slim keys: n=streetName, mt=meterType, r=rates
+     * @param {Object} props Feature properties (slim format)
      * @returns {string} HTML content
      */
     createMeterPopup(props) {
         return `
             <div class="popup-content">
                 <h3>Parking Meter</h3>
-                ${props.streetName ? `<p><strong>Street:</strong> ${props.streetName}</p>` : ''}
-                ${props.meterType ? `<p><strong>Type:</strong> ${props.meterType}</p>` : ''}
-                ${props.rates ? `<p><strong>Rates:</strong> ${props.rates}</p>` : ''}
+                ${props.n ? `<p><strong>Street:</strong> ${props.n}</p>` : ''}
+                ${props.mt ? `<p><strong>Type:</strong> ${props.mt}</p>` : ''}
+                ${props.r ? `<p><strong>Rates:</strong> ${props.r}</p>` : ''}
             </div>
         `;
     }

@@ -25,7 +25,7 @@ type ProcessedLayer struct {
 }
 
 // StreetSweepingByDay groups features by day index for faster client-side processing
-// Keys are "0" through "6" (Sunday-Saturday) and "n" for features with no day
+// Keys are "0" through "7" (Sunday-Saturday, Holiday) and "n" for features with no day
 type StreetSweepingByDay map[string][]SlimFeature
 
 // SlimFeature is a flattened feature with geometry and properties as siblings
@@ -36,7 +36,7 @@ type SlimFeature struct {
 	C interface{} `json:"c"`           // coordinates
 
 	// Street sweeping fields
-	D  *int    `json:"d,omitempty"`  // dayIndex (0=Sun, 6=Sat)
+	D  *int    `json:"d,omitempty"`  // dayIndex (0=Sun, 6=Sat, 7=Holiday)
 	S  *int    `json:"s,omitempty"`  // startMin (minutes since midnight)
 	E  *int    `json:"e,omitempty"`  // endMin
 	N  string  `json:"n,omitempty"`  // streetName
@@ -58,7 +58,7 @@ type SlimFeature struct {
 	Hr *int   `json:"hr,omitempty"` // hour limit
 }
 
-// Day name to index mapping (0=Sunday, 1=Monday, etc.)
+// Day name to index mapping (0=Sunday, 1=Monday, ..., 6=Saturday, 7=Holiday)
 var dayIndex = map[string]int{
 	"sun": 0, "sunday": 0,
 	"mon": 1, "monday": 1,
@@ -67,6 +67,7 @@ var dayIndex = map[string]int{
 	"thu": 4, "thursday": 4,
 	"fri": 5, "friday": 5,
 	"sat": 6, "saturday": 6,
+	"hol": 7, "holiday": 7,
 }
 
 // Regex patterns for time parsing
@@ -87,6 +88,7 @@ var (
 //	  "1": [...], // Monday features
 //	  ...
 //	  "6": [...], // Saturday features
+//	  "7": [...], // Holiday features (special schedules for Jan 1, Thanksgiving, Dec 25)
 //	  "n": [...]  // Features with no day info
 //	}
 func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, error) {
@@ -94,9 +96,9 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, erro
 		return nil, fmt.Errorf("nil input")
 	}
 
-	// Initialize buckets for each day (0-6) plus "n" for no-day
+	// Initialize buckets for each day (0-6), holiday (7), plus "n" for no-day
 	output := make(StreetSweepingByDay)
-	for i := 0; i <= 6; i++ {
+	for i := 0; i <= 7; i++ {
 		output[strconv.Itoa(i)] = make([]SlimFeature, 0)
 	}
 	output["n"] = make([]SlimFeature, 0)
