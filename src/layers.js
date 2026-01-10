@@ -14,17 +14,14 @@ export class LayerManager {
         this.activeFilters = new Map(); // Stores active filters per layer
         this.viewportRefreshTimer = null; // Debounce timer for viewport updates
 
-        // Create custom panes for layer ordering
-        // Streets render on top, but CSS sets pointer-events:none on pane/svg so hover falls through
-        // Individual street paths have pointer-events:stroke via CSS to capture clicks on the line
-        if (!this.map.getPane('zonesPane')) {
-            const zonesPane = this.map.createPane('zonesPane');
-            zonesPane.style.zIndex = 400; // Below streets for rendering
-        }
-        if (!this.map.getPane('streetsPane')) {
-            const streetsPane = this.map.createPane('streetsPane');
-            streetsPane.style.zIndex = 450; // Above zones for rendering
-            // pointer-events handled via CSS for both pane and svg element
+        // Use a single custom pane for all data layers
+        // This ensures Canvas renderer can properly handle hit testing across all features
+        // Layer add order controls both rendering order and hit testing:
+        // - Zones added first (render below, checked last for hits)
+        // - Streets added second (render on top, checked first for hits)
+        if (!this.map.getPane('dataPane')) {
+            const dataPane = this.map.createPane('dataPane');
+            dataPane.style.zIndex = 450;
         }
 
         // Add map event listeners to refresh viewport-filtered layers
@@ -304,13 +301,10 @@ export class LayerManager {
             console.log(`✓ Offset ${offsetCount} features (${(offsetCount/processedData.features.length*100).toFixed(1)}%)`);
         }
 
-        // Determine which pane to use based on layer type
-        // Zones use lower z-index pane, everything else uses higher z-index for clickability
-        const pane = layerName === 'parkingRegulations' ? 'zonesPane' : 'streetsPane';
-
         // Create GeoJSON layer with styling
+        // All layers use the same 'dataPane' for proper Canvas hit testing
         const geoJsonLayer = L.geoJSON(processedData, {
-            pane: pane,
+            pane: 'dataPane',
             interactive: true,  // Explicitly enable interactivity for Canvas renderer
             bubblingMouseEvents: false,  // Prevent events from bubbling to map
             style: (feature) => this.getFeatureStyle(layerName, feature),
@@ -689,14 +683,53 @@ export class LayerManager {
                 }
             });
         } else {
-            // Other layers: Use click popup
+            // Other layers: Use click popup with smart placement
             layer.on('click', (e) => {
                 console.log('Street click event fired', layerName, feature.properties.street_name || feature.properties.streetname);
 
-                const content = this.createFeaturePopup(layerName, feature.properties);
+                // Get feature color for the color bar
+                const featureColor = this.getFeatureStyle(layerName, feature).color;
+
+                // Calculate smart popup placement based on viewport position
+                const point = this.map.latLngToContainerPoint(e.latlng);
+                const mapSize = this.map.getSize();
+
+                // Calculate available space in each direction
+                const spaceTop = point.y;
+                const spaceBottom = mapSize.y - point.y;
+                const spaceLeft = point.x;
+                const spaceRight = mapSize.x - point.x;
+
+                // Determine best placement direction
+                let className = 'street-popup';
+                let offset = [0, 0];
+
+                // Find direction with most space
+                const maxSpace = Math.max(spaceTop, spaceBottom, spaceLeft, spaceRight);
+                if (maxSpace === spaceBottom && spaceBottom > 80) {
+                    className += ' popup-below';
+                    offset = [0, 10];
+                } else if (maxSpace === spaceLeft && spaceLeft > 150) {
+                    className += ' popup-left';
+                    offset = [-10, 0];
+                } else if (maxSpace === spaceRight && spaceRight > 150) {
+                    className += ' popup-right';
+                    offset = [10, 0];
+                } else {
+                    // Default: above
+                    offset = [0, -10];
+                }
+
+                const content = this.createCompactStreetPopup(layerName, feature.properties, featureColor);
                 console.log('Opening street popup at', e.latlng);
 
-                const popup = L.popup()
+                const popup = L.popup({
+                    className: className,
+                    closeButton: true,
+                    offset: offset,
+                    autoPan: true,
+                    autoPanPadding: [20, 20]
+                })
                     .setLatLng(e.latlng)
                     .setContent(content);
 
@@ -827,6 +860,51 @@ export class LayerManager {
                 ${props.STATUS_CODE ? `<p><strong>Status:</strong> ${props.STATUS_CODE}</p>` : ''}
             </div>
         `;
+    }
+
+    /**
+     * Create compact popup for street features (sweeping, blue zones)
+     * Single-line dense format with color bar, matching zone popup style
+     * @param {string} layerName Name of the layer
+     * @param {Object} props Feature properties
+     * @param {string} color Feature color for the left border
+     * @returns {string} HTML content
+     */
+    createCompactStreetPopup(layerName, props, color) {
+        if (layerName === 'streetSweeping') {
+            const streetName = props.street_name || props.streetname || 'Unknown';
+            const day = props.weekday || '';
+            const fromHour = props.fromhour || '';
+            const toHour = props.tohour || '';
+            const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
+            const side = props.cnnrightleft === 'L' ? 'Left' : props.cnnrightleft === 'R' ? 'Right' : '';
+
+            // Combine info on one line: "Street Name · Day · Time · Side"
+            const info = [day, timeRange, side].filter(Boolean).join(' · ');
+
+            return `
+                <div class="street-hover-popup" style="border-color: ${color}">
+                    <strong>${streetName}</strong>
+                    ${info ? `<div class="street-time-info">${info}</div>` : ''}
+                </div>
+            `;
+        } else if (layerName === 'blueZones') {
+            const address = props.ADDRESS || 'Blue Zone';
+            const detail = props.SITEDETAIL || '';
+            const length = props.SPACELENGTH ? `${props.SPACELENGTH}ft` : '';
+
+            const info = [detail, length].filter(Boolean).join(' · ');
+
+            return `
+                <div class="street-hover-popup" style="border-color: ${color}">
+                    <strong>${address}</strong>
+                    ${info ? `<div class="street-time-info">${info}</div>` : ''}
+                </div>
+            `;
+        }
+
+        // Fallback for other layers
+        return this.createFeaturePopup(layerName, props);
     }
 
     /**

@@ -649,6 +649,65 @@ body {
     transform: rotate(180deg);
 }
 
+/* Street Popup - Compact styling with color bar */
+.street-popup .leaflet-popup-content-wrapper {
+    padding: 0;
+    border-radius: 6px;
+}
+
+.street-popup .leaflet-popup-content {
+    margin: 0;
+}
+
+.street-hover-popup {
+    padding: 8px 12px;
+    border-left: 4px solid;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.street-hover-popup strong {
+    font-size: 14px;
+    display: block;
+}
+
+.street-time-info {
+    color: var(--text-secondary);
+    margin-top: 2px;
+    font-size: 12px;
+}
+
+/* Street popup positioned below */
+.street-popup.popup-below .leaflet-popup-content-wrapper {
+    margin-top: 12px;
+}
+
+.street-popup.popup-below .leaflet-popup-tip-container {
+    top: -12px;
+    transform: rotate(180deg);
+}
+
+/* Street popup positioned left */
+.street-popup.popup-left .leaflet-popup-content-wrapper {
+    margin-right: 12px;
+}
+
+.street-popup.popup-left .leaflet-popup-tip-container {
+    right: -12px;
+    left: auto;
+    transform: rotate(90deg);
+}
+
+/* Street popup positioned right */
+.street-popup.popup-right .leaflet-popup-content-wrapper {
+    margin-left: 12px;
+}
+
+.street-popup.popup-right .leaflet-popup-tip-container {
+    left: -12px;
+    transform: rotate(-90deg);
+}
+
 /* Utility Classes */
 .hidden {
     display: none !important;

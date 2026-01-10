@@ -619,17 +619,17 @@ export class SmartViewController {
             this.syncCheckbox('blueZones', false);
         }
 
-        // Ensure street sweeping is shown
-        if (!this.layerManager.isLayerVisible('streetSweeping')) {
-            await this.layerManager.toggleLayer('streetSweeping', true);
-        }
-        this.syncCheckbox('streetSweeping', true);
-
-        // Ensure RPP is shown
+        // Ensure RPP zones are shown first (renders below, checked last for clicks)
         if (!this.layerManager.isLayerVisible('parkingRegulations')) {
             await this.layerManager.toggleLayer('parkingRegulations', true);
         }
         this.syncCheckbox('parkingRegulations', true);
+
+        // Ensure street sweeping is shown second (renders on top, checked first for clicks)
+        if (!this.layerManager.isLayerVisible('streetSweeping')) {
+            await this.layerManager.toggleLayer('streetSweeping', true);
+        }
+        this.syncCheckbox('streetSweeping', true);
     }
 
     /**
@@ -684,13 +684,13 @@ export class SmartViewController {
         // Detailed layers section is already hidden via .hidden class in simple mode
         // (set in HTML template)
 
-        // Load street sweeping layer (needed for smart colors)
-        await this.layerManager.toggleLayer('streetSweeping', true);
-        this.syncCheckbox('streetSweeping', true);
-
-        // Load RPP layer
+        // Load RPP zones first (renders below, checked last for clicks)
         await this.layerManager.toggleLayer('parkingRegulations', true);
         this.syncCheckbox('parkingRegulations', true);
+
+        // Load street sweeping second (renders on top, checked first for clicks)
+        await this.layerManager.toggleLayer('streetSweeping', true);
+        this.syncCheckbox('streetSweeping', true);
 
         // Apply any zone filter that was set before layer loaded
         if (this.selectedZone) {
