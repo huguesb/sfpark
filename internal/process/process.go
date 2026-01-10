@@ -46,6 +46,8 @@ type SlimFeature struct {
 	// Blue zone fields
 	Ad string `json:"ad,omitempty"` // address
 	Lg string `json:"lg,omitempty"` // legend
+	Dt string `json:"dt,omitempty"` // siteDetail
+	Sl *int   `json:"sl,omitempty"` // spaceLength
 
 	// RPP zone fields
 	Z  string `json:"z,omitempty"`  // zone letter
@@ -200,6 +202,13 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 		}
 		if legend, ok := f.Properties["LEGEND"].(string); ok {
 			sf.Lg = legend
+		}
+		if detail, ok := f.Properties["SITEDETAIL"].(string); ok {
+			sf.Dt = detail
+		}
+		if length, ok := f.Properties["SPACELENGTH"].(float64); ok {
+			l := int(length)
+			sf.Sl = &l
 		}
 
 		// Point coordinates

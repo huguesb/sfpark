@@ -483,6 +483,7 @@ export class DataLoader {
      */
     convertSlimToGeoJSON(layerName, features) {
         const geomTypes = { 'L': 'LineString', 'P': 'Point', 'Y': 'Polygon' };
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
         const converted = features.map(f => {
             const geomType = geomTypes[f.g] || f.g;
@@ -490,11 +491,16 @@ export class DataLoader {
 
             // Map slim keys to full property names based on layer
             if (layerName === 'streetSweeping') {
+                // Keep pre-parsed integers for fast color calculation
                 if (f.d !== undefined) props.dayIndex = f.d;
                 if (f.s !== undefined) props.startMin = f.s;
                 if (f.e !== undefined) props.endMin = f.e;
                 if (f.n) props.streetName = f.n;
                 if (f.sd) props.side = f.sd;
+                // Derive human-readable values for popups
+                if (f.d !== undefined) props.weekday = dayNames[f.d];
+                if (f.s !== undefined) props.fromhour = this.formatHour(f.s);
+                if (f.e !== undefined) props.tohour = this.formatHour(f.e);
             } else if (layerName === 'parkingMeters') {
                 if (f.n) props.streetName = f.n;
                 if (f.r) props.rates = f.r;
@@ -506,6 +512,8 @@ export class DataLoader {
             } else if (layerName === 'blueZones') {
                 if (f.ad) props.address = f.ad;
                 if (f.lg) props.legend = f.lg;
+                if (f.dt) props.siteDetail = f.dt;
+                if (f.sl !== undefined) props.spaceLength = f.sl;
             }
 
             return {
@@ -519,6 +527,19 @@ export class DataLoader {
             type: 'FeatureCollection',
             features: converted
         };
+    }
+
+    /**
+     * Format minutes since midnight to human-readable hour string
+     * @param {number} minutes Minutes since midnight
+     * @returns {string} Formatted time like "9AM" or "6PM"
+     */
+    formatHour(minutes) {
+        const hour = Math.floor(minutes / 60);
+        if (hour === 0) return '12AM';
+        if (hour === 12) return '12PM';
+        if (hour < 12) return `${hour}AM`;
+        return `${hour - 12}PM`;
     }
 
     /**

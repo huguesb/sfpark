@@ -331,7 +331,7 @@ export class LayerManager {
      * @returns {Array} GeoJSON coordinate array [[lng, lat], ...]
      */
     offsetLineForSide(coords, feature) {
-        const side = feature.properties.cnnrightleft; // 'L' or 'R'
+        const side = feature.properties.side; // 'L' or 'R'
         const offsetMeters = 3; // 3 meters offset from centerline
 
         // If no side info or only 1 point, return as-is
@@ -558,9 +558,7 @@ export class LayerManager {
      * @returns {string} Color hex code
      */
     getRPPZoneColor(props) {
-        // Get zone from aggregated data (zone) or raw data (RPPAREA1)
-        const zone = (props.zone || props.RPPAREA1)?.trim();
-        return this.getZoneColorByName(zone);
+        return this.getZoneColorByName(props.zone);
     }
 
     /**
@@ -635,7 +633,7 @@ export class LayerManager {
         if (layerName === 'parkingRegulations') {
             // Zones: Use click/tap for popup (works on mobile and desktop)
             layer.on('click', (e) => {
-                console.log('Zone click event fired', feature.properties.zone || feature.properties.RPPAREA1);
+                console.log('Zone click event fired', feature.properties.zone);
 
                 // Don't show popup for filtered-out zones
                 if (layer._isFiltered) {
@@ -644,8 +642,7 @@ export class LayerManager {
                 }
 
                 // Get zone color for border styling
-                const zoneName = feature.properties.zone || feature.properties.RPPAREA1?.trim();
-                const zoneColor = this.getZoneColorByName(zoneName);
+                const zoneColor = this.getZoneColorByName(feature.properties.zone);
 
                 // Create popup content with zone color
                 const content = this.createZoneHoverPopup(feature.properties, zoneColor);
@@ -685,7 +682,7 @@ export class LayerManager {
         } else {
             // Other layers: Use click popup
             layer.on('click', (e) => {
-                console.log('Street click event fired', layerName, feature.properties.street_name || feature.properties.streetname);
+                console.log('Street click event fired', layerName, feature.properties.streetName);
 
                 // Get feature color for the color bar
                 const featureColor = this.getFeatureStyle(layerName, feature).color;
@@ -754,18 +751,10 @@ export class LayerManager {
      * @returns {string} HTML content
      */
     createRegulationsPopup(props) {
-        // Use zone field (aggregated) or build from RPPAREA fields (raw data)
-        const zoneName = props.zone || props.RPPAREA1?.trim();
-
         return `
             <div class="popup-content">
-                <h3>Residential Parking Permit Zone ${zoneName || ''}</h3>
-                ${props.segmentCount ? `<p><strong>Street Segments:</strong> ${props.segmentCount}</p>` : ''}
-                ${props.REGULATION ? `<p><strong>Regulation:</strong> ${props.REGULATION}</p>` : ''}
-                ${props.HRLIMIT ? `<p><strong>Time Limit:</strong> ${props.HRLIMIT} hour${props.HRLIMIT > 1 ? 's' : ''}</p>` : ''}
-                ${props.FROM_TIME && props.TO_TIME ? `<p><strong>Hours:</strong> ${props.FROM_TIME} - ${props.TO_TIME}</p>` : ''}
-                ${props.DAYS ? `<p><strong>Days:</strong> ${props.DAYS}</p>` : ''}
-                ${props.EXCEPTIONS ? `<p class="text-small"><em>${props.EXCEPTIONS}</em></p>` : ''}
+                <h3>Residential Parking Permit Zone ${props.zone || ''}</h3>
+                ${props.hrLimit ? `<p><strong>Time Limit:</strong> ${props.hrLimit} hour${props.hrLimit > 1 ? 's' : ''}</p>` : ''}
             </div>
         `;
     }
@@ -777,18 +766,13 @@ export class LayerManager {
      * @returns {string} HTML content
      */
     createZoneHoverPopup(props, zoneColor) {
-        const zoneName = props.zone || props.RPPAREA1?.trim();
-        const timeLimit = props.HRLIMIT ? `${props.HRLIMIT}hr limit` : '';
-        const hours = props.FROM_TIME && props.TO_TIME ? `${props.FROM_TIME}–${props.TO_TIME}` : '';
-        const days = props.DAYS || '';
-
-        // Combine time info on one line
-        const timeInfo = [timeLimit, hours, days].filter(Boolean).join(' · ');
+        const zoneName = props.zone;
+        const timeLimit = props.hrLimit ? `${props.hrLimit}hr limit` : '';
 
         return `
             <div class="zone-hover-popup" style="border-color: ${zoneColor}">
                 <strong>RPP Zone ${zoneName || '?'}</strong>
-                ${timeInfo ? `<div class="zone-time-info">${timeInfo}</div>` : ''}
+                ${timeLimit ? `<div class="zone-time-info">${timeLimit}</div>` : ''}
             </div>
         `;
     }
@@ -802,7 +786,7 @@ export class LayerManager {
         return `
             <div class="popup-content">
                 <h3>Street Cleaning</h3>
-                ${props.street_name || props.streetname ? `<p><strong>Street:</strong> ${props.street_name || props.streetname}</p>` : ''}
+                ${props.streetName ? `<p><strong>Street:</strong> ${props.streetName}</p>` : ''}
                 ${props.weekday ? `<p><strong>Day:</strong> ${props.weekday}</p>` : ''}
                 ${props.fromhour || props.tohour ? `<p><strong>Time:</strong> ${props.fromhour || ''} - ${props.tohour || ''}</p>` : ''}
             </div>
@@ -818,11 +802,10 @@ export class LayerManager {
         return `
             <div class="popup-content">
                 <h3>Accessible Parking (Blue Zone)</h3>
-                ${props.ADDRESS ? `<p><strong>Address:</strong> ${props.ADDRESS}</p>` : ''}
-                ${props.SITEDETAIL ? `<p><strong>Location:</strong> ${props.SITEDETAIL}</p>` : ''}
-                ${props.LEGEND ? `<p><strong>Sign:</strong> ${props.LEGEND}</p>` : ''}
-                ${props.SPACELENGTH ? `<p><strong>Space Length:</strong> ${props.SPACELENGTH} ft</p>` : ''}
-                ${props.STATUS_CODE ? `<p><strong>Status:</strong> ${props.STATUS_CODE}</p>` : ''}
+                ${props.address ? `<p><strong>Address:</strong> ${props.address}</p>` : ''}
+                ${props.siteDetail ? `<p><strong>Location:</strong> ${props.siteDetail}</p>` : ''}
+                ${props.legend ? `<p><strong>Sign:</strong> ${props.legend}</p>` : ''}
+                ${props.spaceLength ? `<p><strong>Space Length:</strong> ${props.spaceLength} ft</p>` : ''}
             </div>
         `;
     }
@@ -837,12 +820,12 @@ export class LayerManager {
      */
     createCompactStreetPopup(layerName, props, color) {
         if (layerName === 'streetSweeping') {
-            const streetName = props.street_name || props.streetname || 'Street Cleaning';
+            const streetName = props.streetName || 'Street Cleaning';
             const day = props.weekday || '';
             const fromHour = props.fromhour || '';
             const toHour = props.tohour || '';
             const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
-            const side = props.cnnrightleft === 'L' ? 'Left' : props.cnnrightleft === 'R' ? 'Right' : '';
+            const side = props.side === 'L' ? 'Left' : props.side === 'R' ? 'Right' : '';
 
             // Combine info on one line: "Street Name · Day · Time · Side"
             const info = [day, timeRange, side].filter(Boolean).join(' · ');
@@ -854,9 +837,9 @@ export class LayerManager {
                 </div>
             `;
         } else if (layerName === 'blueZones') {
-            const address = props.ADDRESS || 'Blue Zone';
-            const detail = props.SITEDETAIL || '';
-            const length = props.SPACELENGTH ? `${props.SPACELENGTH}ft` : '';
+            const address = props.address || 'Blue Zone';
+            const detail = props.siteDetail || '';
+            const length = props.spaceLength ? `${props.spaceLength}ft` : '';
 
             const info = [detail, length].filter(Boolean).join(' · ');
 
@@ -881,10 +864,9 @@ export class LayerManager {
         return `
             <div class="popup-content">
                 <h3>Parking Meter</h3>
-                ${props.street_name ? `<p><strong>Street:</strong> ${props.street_name}</p>` : ''}
-                ${props.cap_color ? `<p><strong>Cap Color:</strong> ${props.cap_color}</p>` : ''}
-                ${props.meter_type ? `<p><strong>Type:</strong> ${props.meter_type}</p>` : ''}
-                ${props.post_id ? `<p><strong>Post ID:</strong> ${props.post_id}</p>` : ''}
+                ${props.streetName ? `<p><strong>Street:</strong> ${props.streetName}</p>` : ''}
+                ${props.meterType ? `<p><strong>Type:</strong> ${props.meterType}</p>` : ''}
+                ${props.rates ? `<p><strong>Rates:</strong> ${props.rates}</p>` : ''}
             </div>
         `;
     }
