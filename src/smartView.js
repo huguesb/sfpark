@@ -555,27 +555,15 @@ export class SmartViewController {
      * Get smart date-aware color for street sweeping
      *
      * Uses pre-parsed integer values from the proxy (slim keys):
-     * - d: dayIndex (0=Sunday, 1=Monday, ..., 6=Saturday)
+     * - d: dayIndex (0=Sunday, 1=Monday, ..., 6=Saturday, 7=Holiday)
      * - s: startMin (minutes since midnight, e.g., 540 = 9:00 AM)
      * - e: endMin (minutes since midnight, e.g., 1080 = 6:00 PM)
-     *
-     * Falls back to string parsing for legacy data format.
      *
      * @param {Object} props Feature properties (slim format)
      * @returns {string} Color hex code
      */
     getSmartSweepingColor(props) {
-        // Check for slim format (integers with slim keys)
-        const hasPreparsed = typeof props.d === 'number' &&
-                             typeof props.s === 'number' &&
-                             typeof props.e === 'number';
-
-        if (hasPreparsed) {
-            return this.getSmartSweepingColorFast(props);
-        }
-
-        // Legacy format: parse strings (fallback for direct API data)
-        return this.getSmartSweepingColorLegacy(props);
+        return this.getSmartSweepingColorFast(props);
     }
 
     /**
@@ -668,103 +656,6 @@ export class SmartViewController {
         // Sweeping is 2+ days away
         return '#00ff00';  // Green: Not until day after tomorrow
     }
-
-    /**
-     * Legacy color calculation using string parsing
-     * Used as fallback when direct API data is used instead of proxy.
-     * Converts to integer format and delegates to fast calculation.
-     * @param {Object} props Feature properties with string values (weekday, fromhour, tohour)
-     * @returns {string} Color hex code
-     */
-    getSmartSweepingColorLegacy(props) {
-        const weekday = props.weekday;
-        const fromHour = props.fromhour;
-        const toHour = props.tohour;
-
-        if (!weekday) {
-            return '#808080';  // Gray: No data
-        }
-
-        // Convert day name to index
-        const dayIndex = this.getDayIndex(weekday);
-        if (dayIndex === -1) {
-            return '#808080';  // Gray: Invalid day
-        }
-
-        // Convert time strings to minutes
-        const startMin = this.parseTimeToMinutes(fromHour);
-        const endMin = this.parseTimeToMinutes(toHour);
-
-        if (startMin === null || endMin === null) {
-            return '#808080';  // Gray: Invalid time
-        }
-
-        // Delegate to fast calculation using slim key format
-        return this.getSmartSweepingColorFast({ d: dayIndex, s: startMin, e: endMin });
-    }
-
-    /**
-     * Convert day name to index (0=Sunday, 6=Saturday, 7=Holiday)
-     * @param {string} dayName Day name (full or abbreviated)
-     * @returns {number} Day index or -1 if invalid
-     */
-    getDayIndex(dayName) {
-        const days = {
-            'sun': 0, 'sunday': 0,
-            'mon': 1, 'monday': 1,
-            'tue': 2, 'tuesday': 2,
-            'wed': 3, 'wednesday': 3,
-            'thu': 4, 'thursday': 4,
-            'fri': 5, 'friday': 5,
-            'sat': 6, 'saturday': 6,
-            'hol': 7, 'holiday': 7
-        };
-        const key = dayName.toLowerCase().substring(0, 3);
-        return days[key] !== undefined ? days[key] : -1;
-    }
-
-    /**
-     * Parse time string to minutes since midnight
-     * @param {string} timeStr Time string like "9AM", "0930", "9:30"
-     * @returns {number|null} Minutes since midnight or null if invalid
-     */
-    parseTimeToMinutes(timeStr) {
-        if (!timeStr) return null;
-        timeStr = timeStr.trim().toUpperCase();
-
-        // Handle "9AM" or "12PM" format
-        const ampmMatch = timeStr.match(/^(\d{1,2})(AM|PM)$/);
-        if (ampmMatch) {
-            let hour = parseInt(ampmMatch[1]);
-            const meridiem = ampmMatch[2];
-            if (hour < 1 || hour > 12) return null;
-            if (meridiem === 'PM' && hour !== 12) hour += 12;
-            if (meridiem === 'AM' && hour === 12) hour = 0;
-            return hour * 60;
-        }
-
-        // Handle "0930" or "930" format
-        const numMatch = timeStr.match(/^(\d{3,4})$/);
-        if (numMatch) {
-            const num = parseInt(numMatch[1]);
-            const hours = Math.floor(num / 100);
-            const minutes = num % 100;
-            if (hours > 23 || minutes > 59) return null;
-            return hours * 60 + minutes;
-        }
-
-        // Handle "9:30" format
-        const colonMatch = timeStr.match(/^(\d{1,2}):(\d{2})$/);
-        if (colonMatch) {
-            const hours = parseInt(colonMatch[1]);
-            const minutes = parseInt(colonMatch[2]);
-            if (hours > 23 || minutes > 59) return null;
-            return hours * 60 + minutes;
-        }
-
-        return null;
-    }
-
 
     /**
      * Get 3-letter day abbreviation from day number

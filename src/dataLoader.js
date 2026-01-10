@@ -189,89 +189,6 @@ export class DataLoader {
     }
 
     /**
-     * Compress GeoJSON data by removing unnecessary fields and reducing coordinate precision
-     * @param {string} layerName Name of the layer
-     * @param {Object} data GeoJSON data
-     * @returns {Object} Compressed GeoJSON data
-     */
-    compressGeoJSON(layerName, data) {
-        if (!data || !data.features) return data;
-
-        // Define essential fields for each layer
-        const essentialFields = {
-            streetSweeping: ['weekday', 'street_name', 'streetname', 'fromhour', 'tohour', 'cnnrightleft'],
-            parkingRegulations: ['RPPAREA1', 'RPPAREA2', 'RPPAREA3', 'REGULATION', 'DAYS', 'HOURS', 'HRLIMIT', 'FROM_TIME', 'TO_TIME', 'EXCEPTIONS'],
-            blueZones: ['ADDRESS', 'SITEDETAIL', 'LEGEND', 'SPACELENGTH', 'STATUS_CODE'],
-            parkingMeters: ['street_name', 'rates', 'active_meter_flag', 'meter_type']
-        };
-
-        const fields = essentialFields[layerName];
-        if (!fields) return data; // No compression for unknown layers
-
-        const compressed = {
-            type: data.type,
-            features: data.features.map(feature => {
-                // Strip properties to only essential fields
-                const newProps = {};
-                fields.forEach(field => {
-                    if (feature.properties && feature.properties[field] !== undefined) {
-                        newProps[field] = feature.properties[field];
-                    }
-                });
-
-                // Reduce coordinate precision to save space (6 decimals ~= 0.1m precision)
-                let geometry = feature.geometry;
-                if (geometry && geometry.coordinates) {
-                    geometry = this.reduceCoordinatePrecision(geometry);
-                }
-
-                return {
-                    type: feature.type,
-                    geometry: geometry,
-                    properties: newProps
-                };
-            })
-        };
-
-        const originalSize = JSON.stringify(data).length;
-        const compressedSize = JSON.stringify(compressed).length;
-        const reduction = ((1 - compressedSize / originalSize) * 100).toFixed(1);
-        console.log(`Compressed ${layerName}: ${(originalSize/1024).toFixed(0)}KB → ${(compressedSize/1024).toFixed(0)}KB (${reduction}% reduction)`);
-
-        return compressed;
-    }
-
-    /**
-     * Reduce coordinate precision to save space
-     * @param {Object} geometry GeoJSON geometry
-     * @returns {Object} Geometry with reduced precision
-     */
-    reduceCoordinatePrecision(geometry) {
-        const round = (num) => Math.round(num * 1000000) / 1000000; // 6 decimal places
-
-        if (geometry.type === 'Point') {
-            return {
-                type: geometry.type,
-                coordinates: [round(geometry.coordinates[0]), round(geometry.coordinates[1])]
-            };
-        } else if (geometry.type === 'LineString') {
-            return {
-                type: geometry.type,
-                coordinates: geometry.coordinates.map(coord => [round(coord[0]), round(coord[1])])
-            };
-        } else if (geometry.type === 'Polygon') {
-            return {
-                type: geometry.type,
-                coordinates: geometry.coordinates.map(ring =>
-                    ring.map(coord => [round(coord[0]), round(coord[1])])
-                )
-            };
-        }
-
-        return geometry;
-    }
-
-    /**
      * Save data to localStorage
      * @param {string} key Cache key
      * @param {Object} data Data to cache
@@ -279,9 +196,8 @@ export class DataLoader {
      */
     saveToStorage(key, data, timestamp) {
         try {
-            // Compress data before storing
-            const compressedData = this.compressGeoJSON(key, data);
-            const item = JSON.stringify({ data: compressedData, timestamp });
+            // Data is already optimized from the proxy
+            const item = JSON.stringify({ data, timestamp });
             localStorage.setItem(this.getVersionedKey(key), item);
         } catch (error) {
             if (error.name === 'QuotaExceededError') {
@@ -592,7 +508,7 @@ export class DataLoader {
 
     /**
      * Fetch parking regulations data (RPP zones)
-     * Now uses pre-processed convex hull polygons from the proxy
+     * Uses pre-processed convex hull polygons from the proxy
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchParkingRegulations() {
@@ -601,166 +517,12 @@ export class DataLoader {
             console.log(`✓ RPP zones: ${layer.features?.length || 0} zone polygons (pre-aggregated)`);
             return layer;
         }
-
-        // Fallback to direct API if proxy unavailable
-        console.warn('Falling back to direct API for parking regulations...');
-        const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query';
-        const url = `${baseUrl}?where=1=1&outFields=OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS&f=geojson&resultRecordCount=10000`;
-        const rawData = await this.fetchWithCache('parkingRegulations', url);
-        return this.aggregateRPPZones(rawData);
-    }
-
-    /**
-     * Aggregate RPP street segments into zone convex hull polygons
-     * @param {Object} data Raw GeoJSON with street segments
-     * @returns {Object} GeoJSON with zone polygons
-     */
-    aggregateRPPZones(data) {
-        if (!data || !data.features) return data;
-
-        console.log(`Aggregating ${data.features.length} RPP segments into zones...`);
-
-        // Group features by ALL RPP zones (not just primary)
-        // A street can be in multiple zones, so we create overlapping polygons
-        const zones = new Map();
-
-        for (const feature of data.features) {
-            const props = feature.properties;
-
-            // Collect all zones for this feature
-            const featureZones = [];
-            for (const field of ['RPPAREA1', 'RPPAREA2', 'RPPAREA3']) {
-                const zone = props?.[field]?.trim();
-                if (zone && zone !== ' ' && zone !== 'None') {
-                    featureZones.push(zone);
-                }
-            }
-
-            // Add this feature to all its zones
-            for (const zone of featureZones) {
-                if (!zones.has(zone)) {
-                    zones.set(zone, {
-                        points: [],
-                        props: {
-                            RPPAREA1: zone,
-                            REGULATION: props.REGULATION,
-                            DAYS: props.DAYS,
-                            HOURS: props.HOURS,
-                            HRLIMIT: props.HRLIMIT,
-                            FROM_TIME: props.FROM_TIME,
-                            TO_TIME: props.TO_TIME,
-                            EXCEPTIONS: props.EXCEPTIONS
-                        },
-                        segmentCount: 0
-                    });
-                }
-
-                const zoneData = zones.get(zone);
-                zoneData.segmentCount++;
-
-                // Collect all points from this feature
-                const coords = feature.geometry.coordinates;
-                if (feature.geometry.type === 'LineString') {
-                    for (const [lng, lat] of coords) {
-                        zoneData.points.push({ lng, lat });
-                    }
-                }
-            }
-        }
-
-        // Create convex hull polygon for each zone
-        const zoneFeatures = [];
-        for (const [zoneName, zoneData] of zones) {
-            // Compute convex hull from points
-            const hull = this.convexHull(zoneData.points);
-
-            if (hull.length < 3) {
-                console.warn(`Zone ${zoneName} has insufficient points for polygon`);
-                continue;
-            }
-
-            const polygon = {
-                type: 'Feature',
-                properties: {
-                    ...zoneData.props,
-                    zone: zoneName,
-                    segmentCount: zoneData.segmentCount
-                },
-                geometry: {
-                    type: 'Polygon',
-                    coordinates: [hull.map(p => [p.lng, p.lat])]
-                }
-            };
-
-            zoneFeatures.push(polygon);
-        }
-
-        console.log(`✓ Created ${zoneFeatures.length} RPP zone polygons from ${data.features.length} segments (overlapping zones supported)`);
-
-        return {
-            type: 'FeatureCollection',
-            features: zoneFeatures
-        };
-    }
-
-    /**
-     * Compute convex hull using Graham scan algorithm
-     * @param {Array} points Array of {lng, lat} points
-     * @returns {Array} Points forming convex hull (clockwise)
-     */
-    convexHull(points) {
-        if (points.length < 3) return points;
-
-        // Find the point with lowest lat (bottom-most), tie-break with lowest lng
-        let start = points[0];
-        for (const p of points) {
-            if (p.lat < start.lat || (p.lat === start.lat && p.lng < start.lng)) {
-                start = p;
-            }
-        }
-
-        // Sort points by polar angle with respect to start point
-        const sorted = points.filter(p => p !== start).sort((a, b) => {
-            const angleA = Math.atan2(a.lat - start.lat, a.lng - start.lng);
-            const angleB = Math.atan2(b.lat - start.lat, b.lng - start.lng);
-            if (angleA !== angleB) return angleA - angleB;
-            // If same angle, closer point first
-            const distA = Math.hypot(a.lng - start.lng, a.lat - start.lat);
-            const distB = Math.hypot(b.lng - start.lng, b.lat - start.lat);
-            return distA - distB;
-        });
-
-        // Graham scan
-        const hull = [start];
-
-        for (const point of sorted) {
-            // Remove points that make a right turn
-            while (hull.length > 1 && this.crossProduct(hull[hull.length - 2], hull[hull.length - 1], point) <= 0) {
-                hull.pop();
-            }
-            hull.push(point);
-        }
-
-        // Close the polygon
-        hull.push(hull[0]);
-
-        return hull;
-    }
-
-    /**
-     * Calculate cross product for three points (to determine turn direction)
-     * @param {Object} o Origin point
-     * @param {Object} a Point A
-     * @param {Object} b Point B
-     * @returns {number} Cross product (>0 = left turn, <0 = right turn, 0 = collinear)
-     */
-    crossProduct(o, a, b) {
-        return (a.lng - o.lng) * (b.lat - o.lat) - (a.lat - o.lat) * (b.lng - o.lng);
+        throw new Error('Failed to load RPP zones from proxy');
     }
 
     /**
      * Fetch street sweeping data
-     * Now uses pre-processed data with pre-parsed day/time integers
+     * Uses pre-processed data with pre-parsed day/time integers
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchStreetSweeping() {
@@ -769,16 +531,12 @@ export class DataLoader {
             console.log(`✓ Street sweeping: ${layer.features?.length || 0} features (pre-processed)`);
             return layer;
         }
-
-        // Fallback to direct API if proxy unavailable
-        console.warn('Falling back to direct API for street sweeping...');
-        const url = 'https://data.sfgov.org/resource/yhqp-riqs.geojson?$limit=50000';
-        return this.fetchWithCache('streetSweeping', url);
+        throw new Error('Failed to load street sweeping from proxy');
     }
 
     /**
      * Fetch parking meters data
-     * Now uses pre-processed GeoJSON data
+     * Uses pre-processed GeoJSON data
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchParkingMeters() {
@@ -787,16 +545,12 @@ export class DataLoader {
             console.log(`✓ Parking meters: ${layer.features?.length || 0} features (pre-processed)`);
             return layer;
         }
-
-        // Fallback to direct API if proxy unavailable
-        console.warn('Falling back to direct API for parking meters...');
-        const url = 'https://data.sfgov.org/resource/8vzz-qzz9.json?$limit=50000';
-        return this.fetchWithCache('parkingMeters', url);
+        throw new Error('Failed to load parking meters from proxy');
     }
 
     /**
      * Fetch blue zones (accessible parking) data
-     * Now uses pre-processed data
+     * Uses pre-processed data
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchBlueZones() {
@@ -805,18 +559,7 @@ export class DataLoader {
             console.log(`✓ Blue zones: ${layer.features?.length || 0} features (pre-processed)`);
             return layer;
         }
-
-        // Fallback to direct API if proxy unavailable
-        console.warn('Falling back to direct API for blue zones...');
-        const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parking/MapServer/1/query';
-        const params = new URLSearchParams({
-            where: '1=1',
-            outFields: '*',
-            f: 'geojson',
-            resultRecordCount: '5000'
-        });
-        const url = `${baseUrl}?${params.toString()}`;
-        return this.fetchWithCache('blueZones', url);
+        throw new Error('Failed to load blue zones from proxy');
     }
 
     /**

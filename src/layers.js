@@ -10,7 +10,24 @@ import { metersToGeoJSON } from './utils.js';
 // This eliminates ~38,000 object allocations per style refresh
 // ============================================================================
 
-const SWEEPING_COLORS = ['#ff0000', '#ffa500', '#ffff00', '#00ff00', '#808080'];
+// Smart view colors (time-based: now, today, tomorrow, 2+ days, no data)
+const SMART_COLORS = ['#ff0000', '#ffa500', '#ffff00', '#00ff00', '#808080'];
+
+// Detailed view colors (day-based: Sun, Mon, Tue, Wed, Thu, Fri, Sat, Holiday, unknown)
+const DAY_COLORS = [
+    '#f032e6',  // 0 = Sunday - Magenta
+    '#e6194B',  // 1 = Monday - Red
+    '#f58231',  // 2 = Tuesday - Orange
+    '#ffe119',  // 3 = Wednesday - Yellow
+    '#3cb44b',  // 4 = Thursday - Green
+    '#4363d8',  // 5 = Friday - Blue
+    '#911eb4',  // 6 = Saturday - Purple
+    '#00ced1',  // 7 = Holiday - Dark Turquoise
+    '#888888'   // Unknown day - Gray
+];
+
+// Combined colors for the style pool
+const SWEEPING_COLORS = [...new Set([...SMART_COLORS, ...DAY_COLORS])];
 const ZOOM_WEIGHTS = [3, 4, 5, 6]; // For zoom buckets: <14, 14-15, 16-17, 18+
 
 // Build the style pool: { 'color_zoomBucket': styleObject }
