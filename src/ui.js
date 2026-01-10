@@ -79,13 +79,16 @@ export class UIController {
         });
 
         // Position dropdown with fixed positioning to escape container overflow
+        // Right-aligned since controls are at right edge of screen
         const positionDropdown = () => {
             const rect = filterBtn.getBoundingClientRect();
             const viewportHeight = window.innerHeight;
             const dropdownHeight = 280; // approximate max height
 
             dropdown.style.position = 'fixed';
-            dropdown.style.left = `${rect.left}px`;
+            // Align right edge of dropdown with right edge of button
+            dropdown.style.right = `${window.innerWidth - rect.right}px`;
+            dropdown.style.left = 'auto';
             dropdown.style.minWidth = `${rect.width}px`;
 
             // Position above or below based on available space
