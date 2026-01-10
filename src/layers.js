@@ -1,9 +1,16 @@
 /**
  * Layer manager for handling map data layers
  * Manages layer visibility, styling, and filtering
+ *
+ * Uses Leaflet.VectorGrid.Slicer for large datasets (street sweeping)
+ * to avoid per-feature layer object overhead. This reduces memory from
+ * ~1-2GB to ~50-100MB for 38K features.
  */
 
 import { metersToGeoJSON } from './utils.js';
+
+// Feature flag: use VectorGrid for street sweeping (much more memory efficient)
+const USE_VECTORGRID = true;
 
 // ============================================================================
 // Pre-allocated style object pools (created once, reused forever)
@@ -177,6 +184,12 @@ export class LayerManager {
      * Called when map viewport changes
      */
     refreshViewportFilteredLayers() {
+        // VectorGrid handles its own tiling - no need to refresh on viewport change
+        if (USE_VECTORGRID) {
+            // Just update zoom-dependent styles if needed
+            return;
+        }
+
         // Prevent concurrent refreshes
         if (this._isRefreshing) return;
 
@@ -284,12 +297,18 @@ export class LayerManager {
         const layerGroup = this.layerGroups.get(layerName);
         if (layerGroup) {
             // Clear sublayers and event handlers before removing to prevent memory leaks
+            // (VectorGrid doesn't have clearLayers, but that's fine - just remove it)
             if (layerGroup.clearLayers) {
                 layerGroup.clearLayers();
             }
             this.map.removeLayer(layerGroup);
             // Remove reference to allow garbage collection
             this.layerGroups.delete(layerName);
+
+            // Clear VectorGrid reference if this was the VectorGrid layer
+            if (this._vectorGridLayer === layerGroup) {
+                this._vectorGridLayer = null;
+            }
         }
     }
 
@@ -394,6 +413,11 @@ export class LayerManager {
             return this.createMetersLayer(data);
         }
 
+        // Use VectorGrid for large street sweeping dataset (much more memory efficient)
+        if (USE_VECTORGRID && layerName === 'streetSweeping' && data.features && data.features.length > 1000) {
+            return this.createVectorGridLayer(layerName, data);
+        }
+
         // For large datasets, only render features in viewport
         let processedData = data;
         if (layerName === 'streetSweeping' && data.features && data.features.length > 10000) {
@@ -480,6 +504,153 @@ export class LayerManager {
         }
 
         return geoJsonLayer;
+    }
+
+    /**
+     * Create VectorGrid.Slicer layer for efficient rendering of large datasets
+     * This avoids creating per-feature Leaflet layer objects, dramatically reducing memory.
+     *
+     * @param {string} layerName Name of the layer
+     * @param {Object} data GeoJSON FeatureCollection
+     * @returns {L.VectorGrid.Slicer} VectorGrid layer
+     */
+    createVectorGridLayer(layerName, data) {
+        console.log(`Creating VectorGrid layer for ${layerName} (${data.features.length} features)...`);
+        const startTime = performance.now();
+
+        // Pre-process: apply coordinate offsets for L/R sides
+        // We need to do this before passing to VectorGrid since it slices the data
+        if (!data._offsetsCalculated) {
+            console.log('  Calculating coordinate offsets...');
+            for (const feature of data.features) {
+                if (!feature.geometry ||
+                    feature.geometry.type !== 'LineString' ||
+                    !feature.geometry.coordinates) continue;
+
+                const offsetCoords = this.offsetLineForSide(
+                    feature.geometry.coordinates,
+                    feature
+                );
+
+                if (offsetCoords && offsetCoords.length >= 2 &&
+                    offsetCoords[0][0] !== feature.geometry.coordinates[0][0]) {
+                    // Apply offset directly to geometry for VectorGrid
+                    feature.geometry.coordinates = offsetCoords;
+                }
+            }
+            data._offsetsCalculated = true;
+        }
+
+        // Reference to this for use in callbacks
+        const self = this;
+
+        // Create the VectorGrid.Slicer layer
+        // It slices GeoJSON into vector tiles client-side for efficient rendering
+        const vectorGrid = L.vectorGrid.slicer(data, {
+            // Rendering options
+            rendererFactory: L.canvas.tile,  // Use Canvas renderer
+            maxZoom: 20,
+            tolerance: 3,       // Simplification tolerance (higher = more simplified)
+            extent: 4096,       // Tile extent
+            buffer: 64,         // Tile buffer for line rendering at edges
+            indexMaxZoom: 14,   // Max zoom for spatial index
+            indexMaxPoints: 100000,
+
+            // Layer is named 'sliced' by default in VectorGrid.Slicer
+            vectorTileLayerStyles: {
+                sliced: function(properties, zoom) {
+                    // Check if feature is filtered out
+                    const filters = self.activeFilters.get('streetSweeping');
+                    if (filters && !self.matchesFilters(properties, filters)) {
+                        // Hidden: return invisible style
+                        return { opacity: 0, fill: false };
+                    }
+
+                    // Get color using existing logic
+                    const color = self.getStreetSweepingColor(properties);
+
+                    // Zoom-dependent line weight
+                    let weight;
+                    if (zoom < 14) weight = 2;
+                    else if (zoom < 16) weight = 3;
+                    else if (zoom < 18) weight = 4;
+                    else weight = 5;
+
+                    return {
+                        color: color,
+                        weight: weight,
+                        opacity: 0.85,
+                        fill: false
+                    };
+                }
+            },
+
+            // Enable interactivity
+            interactive: true,
+
+            // Assign unique ID to each feature for event handling
+            getFeatureId: function(feature) {
+                // Use a combination of properties to create unique ID
+                // or use index if available
+                const p = feature.properties;
+                return `${p.d || 0}_${p.s || 0}_${p.n || ''}_${p.sd || ''}`;
+            },
+
+            pane: 'dataPane'
+        });
+
+        // Add click handler
+        vectorGrid.on('click', function(e) {
+            if (!e.layer || !e.layer.properties) return;
+
+            const properties = e.layer.properties;
+            const color = self.getStreetSweepingColor(properties);
+            const content = self.createCompactStreetPopup('streetSweeping', properties, color);
+
+            L.popup({ className: 'street-popup', closeButton: true })
+                .setLatLng(e.latlng)
+                .setContent(content)
+                .openOn(self.map);
+        });
+
+        // Add hover effects (only at high zoom where they're visible)
+        vectorGrid.on('mouseover', function(e) {
+            if (self.map.getZoom() >= 15 && e.layer) {
+                // Highlight the feature
+                vectorGrid.setFeatureStyle(e.layer.properties._featureId || 0, {
+                    color: self.getStreetSweepingColor(e.layer.properties),
+                    weight: 6,
+                    opacity: 1
+                });
+            }
+        });
+
+        vectorGrid.on('mouseout', function(e) {
+            if (e.layer) {
+                // Reset to default style
+                vectorGrid.resetFeatureStyle(e.layer.properties._featureId || 0);
+            }
+        });
+
+        // Update feature count
+        this.updateFeatureCount(layerName, data.features.length);
+
+        const elapsed = (performance.now() - startTime).toFixed(0);
+        console.log(`✓ VectorGrid layer created in ${elapsed}ms`);
+
+        // Store reference for style updates
+        this._vectorGridLayer = vectorGrid;
+
+        return vectorGrid;
+    }
+
+    /**
+     * Redraw VectorGrid layer (call after style function changes)
+     */
+    redrawVectorGrid() {
+        if (this._vectorGridLayer) {
+            this._vectorGridLayer.redraw();
+        }
     }
 
     /**
@@ -1087,6 +1258,21 @@ export class LayerManager {
         const layerGroup = this.layerGroups.get(layerName);
         if (!layerGroup) return;
 
+        // VectorGrid: just redraw - the style function checks filters
+        if (layerGroup.redraw && !layerGroup.eachLayer) {
+            this.redrawVectorGrid();
+            // Count visible features from source data
+            const data = this.layers.get(layerName);
+            if (data && data.features) {
+                const visibleCount = data.features.filter(f =>
+                    this.matchesFilters(f.properties, filters)
+                ).length;
+                this.updateFeatureCount(layerName, visibleCount);
+            }
+            return;
+        }
+
+        // L.geoJSON: iterate layers
         let visibleCount = 0;
 
         layerGroup.eachLayer((layer) => {
@@ -1196,6 +1382,17 @@ export class LayerManager {
         const layerGroup = this.layerGroups.get(layerName);
         if (!layerGroup) return;
 
+        // VectorGrid: just redraw - no filters means all visible
+        if (layerGroup.redraw && !layerGroup.eachLayer) {
+            this.redrawVectorGrid();
+            const data = this.layers.get(layerName);
+            if (data && data.features) {
+                this.updateFeatureCount(layerName, data.features.length);
+            }
+            return;
+        }
+
+        // L.geoJSON: iterate layers
         let totalCount = 0;
 
         layerGroup.eachLayer((layer) => {

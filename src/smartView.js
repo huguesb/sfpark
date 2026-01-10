@@ -895,6 +895,15 @@ export class SmartViewController {
         // Cache current time values once for all features (perf optimization)
         this._cacheCurrentTime();
 
+        // Check if this is a VectorGrid layer (has redraw method but not eachLayer)
+        if (layer.redraw && !layer.eachLayer) {
+            // VectorGrid: just redraw - the style function will be re-evaluated
+            this.layerManager.redrawVectorGrid();
+            const elapsed = (performance.now() - startTime).toFixed(1);
+            console.log(`Street sweeping colors refreshed via VectorGrid.redraw() in ${elapsed}ms`);
+            return;
+        }
+
         // Get day buckets metadata if available
         const layerData = this.layerManager.getLayerData('streetSweeping');
         const dayBuckets = layerData?._dayBuckets;
