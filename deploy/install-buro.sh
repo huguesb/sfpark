@@ -19,7 +19,7 @@ VPS_HOST="app.betakappaphi.com"
 echo "=== Installing sfpark on buro ==="
 
 mkdir -p "$APP_DIR"
-mkdir -p "$DATA_DIR/tiles"
+mkdir -p "$DATA_DIR/generated"
 
 cp \
   "$DEPLOY_DIR/sfpark-gen" \
