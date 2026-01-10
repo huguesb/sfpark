@@ -183,49 +183,14 @@ export class LayerManager {
     /**
      * Refresh layers that use viewport filtering
      * Called when map viewport changes
+     *
+     * NOTE: Viewport filtering disabled - Canvas renderer handles 38K features fine,
+     * and recreating layers on pan causes color sync issues with smart view.
      */
     refreshViewportFilteredLayers() {
-        // VectorGrid handles its own tiling - no need to refresh on viewport change
-        if (USE_VECTORGRID) {
-            // Just update zoom-dependent styles if needed
-            return;
-        }
-
-        // Prevent concurrent refreshes
-        if (this._isRefreshing) return;
-
-        // Only refresh streetSweeping layer if it's visible and uses viewport filtering
-        const streetSweepingLayer = this.layerGroups.get('streetSweeping');
-        if (!streetSweepingLayer) return;
-
-        const data = this.layers.get('streetSweeping');
-        if (!data || !data.features || data.features.length <= 10000) return;
-
-        this._isRefreshing = true;
-
-        try {
-            console.log('Refreshing street sweeping layer for new viewport...');
-
-            // IMPORTANT: Clear all sublayers and their event handlers before removing
-            // This prevents memory leaks from orphaned closures
-            if (streetSweepingLayer.clearLayers) {
-                streetSweepingLayer.clearLayers();
-            }
-
-            // Remove old layer from map
-            if (this.map.hasLayer(streetSweepingLayer)) {
-                this.map.removeLayer(streetSweepingLayer);
-            }
-
-            // Create new layer with updated viewport
-            const newLayer = this.createLayerGroup('streetSweeping', data);
-            this.layerGroups.set('streetSweeping', newLayer);
-            this.map.addLayer(newLayer);
-        } catch (error) {
-            console.error('Error refreshing viewport layers:', error);
-        } finally {
-            this._isRefreshing = false;
-        }
+        // Disabled: Canvas renderer is efficient enough, and recreating layers
+        // on pan causes colors to get out of sync with smart view predictions
+        return;
     }
 
     /**
@@ -270,30 +235,31 @@ export class LayerManager {
 
     /**
      * Update styles for layers with zoom-dependent properties
-     * Called when zoom level changes
+     * Called when zoom level changes - only updates weight, preserves color
      */
     updateZoomDependentStyles() {
-        const zoomDependentLayers = ['streetSweeping', 'blueZones'];
+        const zoomBucket = getZoomBucket(this.map.getZoom());
+        const sweepingWeight = ZOOM_WEIGHTS[zoomBucket];
+        const blueWeight = BLUE_WEIGHTS[zoomBucket];
 
-        for (const layerName of zoomDependentLayers) {
-            const layerGroup = this.layerGroups.get(layerName);
-            if (!layerGroup || !this.map.hasLayer(layerGroup)) continue;
+        // Update street sweeping weight (preserve color)
+        const sweepingLayer = this.layerGroups.get('streetSweeping');
+        if (sweepingLayer && this.map.hasLayer(sweepingLayer) && sweepingLayer.eachLayer) {
+            sweepingLayer.eachLayer((layer) => {
+                if (layer.feature && !layer._isFiltered) {
+                    layer.setStyle({ weight: sweepingWeight });
+                }
+            });
+        }
 
-            // VectorGrid: just redraw - style function handles zoom
-            if (layerGroup.redraw && !layerGroup.eachLayer) {
-                layerGroup.redraw();
-                continue;
-            }
-
-            // Regular LayerGroup: update each feature's style
-            if (layerGroup.eachLayer) {
-                layerGroup.eachLayer((layer) => {
-                    if (layer.feature && !layer._isFiltered) {
-                        const style = this.getFeatureStyle(layerName, layer.feature);
-                        layer.setStyle(style);
-                    }
-                });
-            }
+        // Update blue zones weight (preserve color)
+        const blueLayer = this.layerGroups.get('blueZones');
+        if (blueLayer && this.map.hasLayer(blueLayer) && blueLayer.eachLayer) {
+            blueLayer.eachLayer((layer) => {
+                if (layer.feature && !layer._isFiltered) {
+                    layer.setStyle({ weight: blueWeight });
+                }
+            });
         }
     }
 
@@ -1059,21 +1025,24 @@ export class LayerManager {
     _onFeatureMouseover(e) {
         const layer = e.target;
         if (!layer._isFiltered) {
-            layer.setStyle({ weight: 4, opacity: 1, fillOpacity: 0.4 });
+            // Save current style before highlighting (for restore on mouseout)
+            layer._preHoverStyle = {
+                color: layer.options.color,
+                weight: layer.options.weight,
+                opacity: layer.options.opacity
+            };
+            layer.setStyle({ weight: 6, opacity: 1 });
         }
     }
 
     /** Handle street/feature mouseout - restore style */
     _onFeatureMouseout(e) {
         const layer = e.target;
-        const feature = layer.feature;
-        const layerName = layer._layerName;
-        const baseStyle = this.getFeatureStyle(layerName, feature);
+        if (layer._isFiltered) return;
 
-        if (layer._isFiltered) {
-            layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
-        } else {
-            layer.setStyle(baseStyle);
+        // Restore to pre-hover state
+        if (layer._preHoverStyle) {
+            layer.setStyle(layer._preHoverStyle);
         }
     }
 
