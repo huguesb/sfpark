@@ -1034,11 +1034,27 @@ export class LayerManager {
     // Shared Event Handlers (bound once in constructor, no per-feature closures)
     // =========================================================================
 
-    /** Handle zone click - show popup */
+    /** Handle zone click - show popup (but prioritize street segments) */
     _onZoneClick(e) {
         const layer = e.target;
         if (layer._isFiltered) return;
 
+        // First check if there's a street segment at this location
+        // Street segments should take priority over zone polygons
+        if (this._canvasStreetLayer) {
+            const segment = this._canvasStreetLayer._hitTestLatLng(e.latlng);
+            if (segment) {
+                // Show street popup instead of zone popup
+                const content = this.createCompactStreetPopup('streetSweeping', segment.props, segment.color);
+                L.popup({ className: 'street-popup', closeButton: true })
+                    .setLatLng(e.latlng)
+                    .setContent(content)
+                    .openOn(this.map);
+                return;
+            }
+        }
+
+        // No street segment found, show zone popup
         const feature = layer.feature;
         const zoneColor = this.getZoneColorByName(feature.properties.z);
         const content = this.createZoneHoverPopup(feature.properties, zoneColor);
