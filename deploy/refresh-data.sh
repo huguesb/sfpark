@@ -1,17 +1,24 @@
 #!/bin/bash
+# Refresh sfpark data and sync to VPS
+#
+# Called by systemd timer (sfpark-gen.timer or sfpark-staging-gen.timer)
+# Determines variant from script location.
+
 set -euo pipefail
 
-DATA_DIR="/var/lib/builder/sfpark"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+VARIANT=$(basename "$SCRIPT_DIR")  # "main" or "staging"
+APP_DIR="$SCRIPT_DIR"
 VPS_HOST="app.betakappaphi.com"
 
-echo "[$(date)] Starting sfpark-gen..."
+echo "[$(date)] Starting sfpark-gen ($VARIANT)..."
 
-/opt/apps/sfpark/sfpark-gen -output "$DATA_DIR/generated/data" -timeout 120s
+"$APP_DIR/sfpark-gen" -output "$APP_DIR/generated/data" -timeout 120s
 
-echo "[$(date)] Syncing tiles to VPS..."
+echo "[$(date)] Syncing to VPS..."
 
 rsync -avz --checksum --delete \
-    "$DATA_DIR/generated/" \
-    "builder@$VPS_HOST:/opt/apps/sfpark/generated/"
+    "$APP_DIR/generated/" \
+    "builder@$VPS_HOST:/opt/apps/sfpark/$VARIANT/generated/"
 
 echo "[$(date)] Done"

@@ -1,0 +1,15 @@
+{
+  "name": "sfpark",
+  "build": "./build.sh",
+  "dist": "./dist",
+  "deploy": {
+    "buro": {
+      "host": "buro.alx",
+      "install": "install-buro.sh"
+    },
+    "vps": {
+      "host": "betakappaphi.com",
+      "install": "install-vps.sh"
+    }
+  }
+}

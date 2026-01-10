@@ -1,38 +1,50 @@
 #!/bin/bash
 # Buro installation script for sfpark
 #
-# Run from: /var/lib/builder/deploy/sfpark (after rsync from build)
+# Runs in bwrap sandbox with:
+#   /deploy   = unpacked archive (read-only)
+#   $APP_DIR  = /opt/apps/<APP>/<VARIANT> (read-write)
 #
-# Installs:
-#   /opt/apps/sfpark/sfpark-gen       - Tile generator binary
-#   /opt/apps/sfpark/refresh-data.sh - Rsync helper
-#   /var/lib/builder/sfpark/          - Runtime data
-#   systemd timer running as builder
+# Environment: APP, VARIANT, APP_DIR
 
 set -euo pipefail
 
-DEPLOY_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_DIR="/opt/apps/sfpark"
-DATA_DIR="/var/lib/builder/sfpark"
-VPS_HOST="app.betakappaphi.com"
+echo "=== Installing sfpark on buro ($VARIANT) ==="
 
-echo "=== Installing sfpark on buro ==="
-
-mkdir -p "$APP_DIR"
-mkdir -p "$DATA_DIR/generated"
-
+# Copy binaries and scripts to app directory
 cp \
-  "$DEPLOY_DIR/sfpark-gen" \
-  "$DEPLOY_DIR/refresh-data.sh" \
+  /deploy/sfpark-gen \
+  /deploy/refresh-data.sh \
   "$APP_DIR/"
 
-sudo cp \
-  "$DEPLOY_DIR/sfpark-gen.service" \
-  "$DEPLOY_DIR/sfpark-gen.timer" \
-  /etc/systemd/system/
+chmod +x "$APP_DIR"/sfpark-gen "$APP_DIR"/refresh-data.sh
 
-sudo systemctl daemon-reload
-sudo systemctl enable --now sfpark-gen.timer
+# Create data directory marker (actual dir is outside sandbox)
+mkdir -p "$APP_DIR"/generated
 
-echo "Kicking off data generation (background)..."
-sudo systemctl start --no-block sfpark-gen.service
+cat > "$APP_DIR/.systemd/sfpark-gen.service" <<EOF
+[Unit]
+Description=SF Park Data Refresh
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$APP_DIR/refresh-data.sh
+StandardOutput=journal
+StandardError=journal
+EOF
+
+cat > "$APP_DIR/.systemd/sfpark-gen.timer" <<EOF
+[Unit]
+Description=SF Park Data Refresh Timer
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=default.target
+EOF
+
+echo "=== Done ==="

@@ -1,27 +1,55 @@
 #!/bin/bash
 # VPS installation script for sfpark
 #
-# Run from: /var/lib/builder/deploy/sfpark (after rsync from build)
+# Runs in bwrap sandbox with:
+#   /deploy    = unpacked archive (read-only)
+#   $APP_DIR   = /opt/apps/sfpark/<variant> (read-write)
 #
-# Installs:
-#   /opt/apps/sfpark/nginx.conf    - Included by vhost
-#   /opt/apps/sfpark/www/          - Static web assets
-#   /opt/apps/sfpark/tiles/        - Created for rsync target
+# Environment: APP, VARIANT, APP_DIR
+#
+# Note: nginx.conf uses $APP_DIR paths which are replaced with the actual
+# path by webapp-deploy-receiver after the sandbox exits.
 
 set -euo pipefail
 
-DEPLOY_DIR="$(cd "$(dirname "$0")" && pwd)"
-APP_DIR="/opt/apps/sfpark"
-
-echo "=== Installing sfpark on VPS ==="
+echo "=== Installing sfpark on VPS ($VARIANT) ==="
 
 # Create directories
-mkdir -p "$APP_DIR/www" "$APP_DIR/tiles"
+mkdir -p "$APP_DIR"/www "$APP_DIR"/generated
 
-# Rsync static web assets
-rsync -av --delete "$DEPLOY_DIR/www/" "$APP_DIR/www/"
+# Copy static web assets
+# NB: rsync without preserving metadata, to avoid Etag invalidation
+rsync -r --checksum /deploy/www/ "$APP_DIR"/www/
 
-# Copy nginx config
-cp "$DEPLOY_DIR/nginx.conf" "$APP_DIR/"
+# Generate nginx config using sandbox paths
+# webapp-deploy-receiver will fix $APP_DIR/ -> actual path after sandbox exits
+cat > $APP_DIR/nginx.conf <<EOF
+# SF Park nginx config
+# Included by vhost via: include /opt/apps/*/*/nginx.conf;
 
-echo "✓ Done"
+location = /sfpark/data.json {
+    alias $APP_DIR/generated/data.json;
+    gzip_static on;
+    add_header Cache-Control "no-cache";
+    etag on;
+    gzip on;
+    gzip_types application/json;
+    add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, OPTIONS";
+    add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
+}
+
+location /sfpark/ {
+    alias $APP_DIR/www/;
+    gzip_static on;
+    add_header Cache-Control "no-cache";
+    etag on;
+    gzip on;
+    gzip_types application/json text/css application/javascript;
+    add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, OPTIONS";
+    add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
+}
+EOF
+
+echo "=== Done ==="

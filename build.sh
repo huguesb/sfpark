@@ -1,28 +1,30 @@
 #!/bin/bash
 # Build script for sfpark
 #
-# Usage: ./build.sh <staging-dir>
+# Builds all artifacts into ./dist/ for deployment via wdc.
 #
-# Populates staging dir with everything needed for deployment.
-# Contents are rsynced to /var/lib/builder/deploy/sfpark on both buro and vps.
+# The dist directory contains:
+#   www/           - Static web assets (JS bundle, CSS, index.html)
+#   sfpark-gen     - Data generator binary (for buro)
+#   *.sh           - Install scripts
+#   *.service      - systemd units (for buro)
+#   *.timer
+#   nginx.conf     - nginx config fragment (for vps)
 
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-    echo "Usage: $0 <staging-dir>"
-    exit 1
-fi
-
-STAGING_DIR="$1"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DIST_DIR="$SCRIPT_DIR/dist"
 
 echo "=== Building sfpark ==="
 
+# Clean and create dist directory
+rm -rf "$DIST_DIR"
+mkdir -p "$DIST_DIR/www"
+
 # Build Go binary
 echo "Building sfpark-gen..."
-CGO_ENABLED=0 go build -ldflags="-s -w" -o "$SCRIPT_DIR/sfpark-gen" ./cmd/sfpark-gen
-
-mkdir -p "$STAGING_DIR/www"
+CGO_ENABLED=0 go build -ldflags="-s -w" -o "$DIST_DIR/sfpark-gen" ./cmd/sfpark-gen
 
 # Install JS dependencies (rbush for spatial indexing)
 echo "Installing JS dependencies..."
@@ -31,36 +33,25 @@ cd "$SCRIPT_DIR" && bun install --frozen-lockfile
 # Bundle JavaScript with Bun (single file, minified)
 echo "Bundling JavaScript..."
 bun build "$SCRIPT_DIR/src/main.js" \
-    --outdir "$STAGING_DIR/www" \
+    --outdir "$DIST_DIR/www" \
     --minify
 
 # Add content hash to bundle name for cache busting
-HASH=$(sha256sum "$STAGING_DIR/www/main.js" | cut -c1-8)
+HASH=$(sha256sum "$DIST_DIR/www/main.js" | cut -c1-8)
 BUNDLE_NAME="app-${HASH}.js"
-mv "$STAGING_DIR/www/main.js" "$STAGING_DIR/www/$BUNDLE_NAME"
+mv "$DIST_DIR/www/main.js" "$DIST_DIR/www/$BUNDLE_NAME"
 echo "Generated bundle: $BUNDLE_NAME"
 
 # Copy and update index.html with bundle reference
 sed 's|<script type="module" src="src/main.js[^"]*"></script>|<script src="'"$BUNDLE_NAME"'"></script>|' \
-    "$SCRIPT_DIR/index.html" > "$STAGING_DIR/www/index.html"
+    "$SCRIPT_DIR/index.html" > "$DIST_DIR/www/index.html"
 
-# Copy install scripts
-echo "Copying to $STAGING_DIR..."
-cp "$SCRIPT_DIR"/deploy/*.sh "$STAGING_DIR/"
+# Copy CSS
+cp "$SCRIPT_DIR/styles.css" "$DIST_DIR/www/"
 
-# Copy systemd units (for buro)
-cp "$SCRIPT_DIR/deploy/sfpark-gen.service" "$STAGING_DIR/"
-cp "$SCRIPT_DIR/deploy/sfpark-gen.timer" "$STAGING_DIR/"
-
-# Copy nginx config (for vps)
-cp "$SCRIPT_DIR/deploy/nginx.conf" "$STAGING_DIR/"
-
-# Copy CSS (for vps)
-cp "$SCRIPT_DIR/styles.css" "$STAGING_DIR/www/"
-
-# Copy binary (for buro)
-cp "$SCRIPT_DIR/sfpark-gen" "$STAGING_DIR/"
+# Copy deploy scripts (nginx.conf is generated during install)
+cp "$SCRIPT_DIR"/deploy/*.sh "$DIST_DIR/"
 
 echo "=== Build complete ==="
-ls -la "$STAGING_DIR"
-ls -la "$STAGING_DIR/www"
+ls -la "$DIST_DIR"
+ls -la "$DIST_DIR/www"
