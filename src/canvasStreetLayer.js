@@ -247,7 +247,32 @@ export class CanvasStreetLayer extends L.Layer {
 
         // Add to overlayPane (z-index 400, below popupPane 700)
         // This pane is inside mapPane, so it gets CSS transforms during pan/zoom
-        map.getPane('overlayPane').appendChild(this._canvas);
+        const overlayPane = map.getPane('overlayPane');
+
+        // IMPORTANT: Leaflet sets overlayPane to pointer-events: none by default
+        // We need to enable pointer-events on the pane so clicks can reach our canvas
+        // The canvas has pointer-events: auto, which should override, but being explicit helps
+        overlayPane.style.pointerEvents = 'auto';
+
+        overlayPane.appendChild(this._canvas);
+
+        console.log('CanvasStreetLayer: Canvas added to overlayPane');
+        console.log('  overlayPane:', overlayPane);
+        console.log('  canvas:', this._canvas);
+        console.log('  canvas.style.pointerEvents:', this._canvas.style.pointerEvents);
+
+        // Check computed styles for pointer-events in the DOM hierarchy
+        setTimeout(() => {
+            const canvasComputed = window.getComputedStyle(this._canvas);
+            const paneComputed = window.getComputedStyle(overlayPane);
+            const mapPaneComputed = window.getComputedStyle(map.getPane('mapPane'));
+            console.log('CanvasStreetLayer: Computed pointer-events:');
+            console.log('  canvas:', canvasComputed.pointerEvents);
+            console.log('  overlayPane:', paneComputed.pointerEvents);
+            console.log('  mapPane:', mapPaneComputed.pointerEvents);
+            console.log('  canvas size:', this._canvas.width, 'x', this._canvas.height);
+            console.log('  canvas position:', L.DomUtil.getPosition(this._canvas));
+        }, 100);
 
         // Event handlers - Leaflet handles transforms, we just redraw when done
         map.on('moveend', this._onMoveEnd, this);
@@ -258,17 +283,51 @@ export class CanvasStreetLayer extends L.Layer {
         L.DomEvent.on(this._canvas, 'mousemove', this._onMouseMove, this);
         L.DomEvent.on(this._canvas, 'mouseout', this._onMouseOut, this);
 
+        console.log('CanvasStreetLayer: Event handlers attached');
+
+        // Also attach native handler for comparison
+        this._canvas.addEventListener('click', (e) => {
+            console.log('Native canvas click:', e.type, e.clientX, e.clientY);
+        });
+
+        // ALTERNATIVE: Use map click event as backup
+        // This bypasses any canvas pointer-events issues
+        map.on('click', this._onMapClick, this);
+
         // Initial render
         this._updateColors();
         this._resetCanvasPosition();
         this._render();
 
+        // Debug: draw a small indicator in corner to verify canvas is positioned correctly
+        console.log('CanvasStreetLayer: Drawing debug indicator...');
+        this._drawDebugIndicator();
+
         return this;
+    }
+
+    /**
+     * Draw a debug indicator in the corner of the canvas
+     * This helps verify the canvas is positioned correctly and visible
+     */
+    _drawDebugIndicator() {
+        const ctx = this._ctx;
+        if (!ctx) return;
+
+        // Draw a red rectangle in top-left corner
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 0, 0, 0.5)';
+        ctx.fillRect(10, 10, 100, 30);
+        ctx.fillStyle = 'white';
+        ctx.font = '12px monospace';
+        ctx.fillText('Canvas OK', 20, 30);
+        ctx.restore();
     }
 
     onRemove(map) {
         map.off('moveend', this._onMoveEnd, this);
         map.off('resize', this._resize, this);
+        map.off('click', this._onMapClick, this);
 
         L.DomEvent.off(this._canvas, 'click', this._onCanvasClick, this);
         L.DomEvent.off(this._canvas, 'mousemove', this._onMouseMove, this);
@@ -377,6 +436,9 @@ export class CanvasStreetLayer extends L.Layer {
         for (const [color, segments] of byColor) {
             this._drawBatch(ctx, segments, color);
         }
+
+        // Debug indicator (helps verify canvas is positioned correctly)
+        this._drawDebugIndicator();
     }
 
     /**
@@ -408,20 +470,42 @@ export class CanvasStreetLayer extends L.Layer {
     // Hit Testing & Interaction
     // =========================================================================
 
-    _canvasOffsetToLatLng(offsetX, offsetY) {
-        // Convert canvas offset to latlng
-        // Canvas is positioned at _canvasOrigin in layer coordinates
-        const origin = this._canvasOrigin;
-        const layerPoint = L.point(offsetX + origin.x, offsetY + origin.y);
-        return this._map.layerPointToLatLng(layerPoint);
+    _clientToLatLng(clientX, clientY) {
+        // Convert client (viewport) coordinates to latlng via container point
+        // This works regardless of canvas positioning/transforms
+        const containerRect = this._map.getContainer().getBoundingClientRect();
+        const containerPoint = L.point(
+            clientX - containerRect.left,
+            clientY - containerRect.top
+        );
+        return this._map.containerPointToLatLng(containerPoint);
     }
 
     _onCanvasClick(e) {
-        const latlng = this._canvasOffsetToLatLng(e.offsetX, e.offsetY);
+        console.log('=== Canvas click event ===');
+        console.log('  e.type:', e.type);
+        console.log('  e.clientX/Y:', e.clientX, e.clientY);
+        console.log('  e.offsetX/Y:', e.offsetX, e.offsetY);
+        console.log('  e.target:', e.target);
+        console.log('  segments loaded:', this.segments.length);
+        console.log('  tree size:', this.tree.all().length);
+
+        // Stop propagation to prevent map click from also firing
+        L.DomEvent.stopPropagation(e);
+        L.DomEvent.preventDefault(e);
+
+        const latlng = this._clientToLatLng(e.clientX, e.clientY);
+        console.log('  latlng:', latlng);
+
         const segment = this._hitTestLatLng(latlng);
+        console.log('  segment found:', !!segment);
+        if (segment) {
+            console.log('  segment props:', segment.props);
+        }
 
         if (segment) {
             const content = this.popupFn(segment.props, segment.color);
+            console.log('  opening popup with content length:', content?.length);
 
             L.popup({ className: 'street-popup', closeButton: true })
                 .setLatLng(latlng)
@@ -430,8 +514,33 @@ export class CanvasStreetLayer extends L.Layer {
         }
     }
 
+    /**
+     * Alternative click handler using map click event
+     * This bypasses canvas pointer-events issues
+     */
+    _onMapClick(e) {
+        console.log('=== Map click event ===');
+        console.log('  latlng:', e.latlng);
+        console.log('  segments loaded:', this.segments.length);
+        console.log('  tree size:', this.tree.all().length);
+
+        const segment = this._hitTestLatLng(e.latlng);
+        console.log('  segment found:', !!segment);
+
+        if (segment) {
+            console.log('  segment props:', segment.props);
+            const content = this.popupFn(segment.props, segment.color);
+            console.log('  opening popup with content length:', content?.length);
+
+            L.popup({ className: 'street-popup', closeButton: true })
+                .setLatLng(e.latlng)
+                .setContent(content)
+                .openOn(this._map);
+        }
+    }
+
     _onMouseMove(e) {
-        const latlng = this._canvasOffsetToLatLng(e.offsetX, e.offsetY);
+        const latlng = this._clientToLatLng(e.clientX, e.clientY);
         const segment = this._hitTestLatLng(latlng);
         this._canvas.style.cursor = segment ? 'pointer' : '';
     }
@@ -443,10 +552,10 @@ export class CanvasStreetLayer extends L.Layer {
     /**
      * Find segment at given latlng
      * @param {L.LatLng} latlng Location to test
-     * @param {number} tolerance Pixel tolerance (default 10)
+     * @param {number} tolerance Pixel tolerance (default 15)
      * @returns {Object|null} Segment or null
      */
-    _hitTestLatLng(latlng, tolerance = 10) {
+    _hitTestLatLng(latlng, tolerance = 15) {
         const map = this._map;
 
         // Convert pixel tolerance to approximate degrees at this latitude
@@ -455,18 +564,25 @@ export class CanvasStreetLayer extends L.Layer {
         const toleranceMeters = tolerance * metersPerPixel;
         const toleranceDeg = toleranceMeters / 111320; // Rough conversion
 
+        console.log('  hit test: zoom=', zoom, 'toleranceDeg=', toleranceDeg.toFixed(6));
+
         // Query nearby segments from R-tree
-        const nearby = this.tree.search({
+        const searchBox = {
             minX: latlng.lng - toleranceDeg,
             minY: latlng.lat - toleranceDeg,
             maxX: latlng.lng + toleranceDeg,
             maxY: latlng.lat + toleranceDeg
-        });
+        };
+        console.log('  hit test search box:', searchBox);
+
+        const nearby = this.tree.search(searchBox);
+        console.log('  hit test: nearby segments=', nearby.length);
 
         if (nearby.length === 0) return null;
 
         // Convert click to container point for pixel-distance calculation
         const clickPt = map.latLngToContainerPoint(latlng);
+        console.log('  hit test: clickPt=', clickPt);
 
         // Find closest segment (in screen pixels)
         let closest = null;
@@ -480,6 +596,7 @@ export class CanvasStreetLayer extends L.Layer {
             }
         }
 
+        console.log('  hit test: closestDist=', closestDist.toFixed(1), 'tolerance=', tolerance);
         return closestDist <= tolerance ? closest : null;
     }
 
