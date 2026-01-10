@@ -21,7 +21,8 @@ export class DataLoader {
 
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses
-        this.PROXY_URL = '/data.json';
+        // Slim format: smaller, faster parsing
+        this.PROXY_URL = 'https://app.betakappaphi.com/sfpark/data.json';
 
         // Cached pre-processed data (all layers in one object)
         this.preprocessedData = null;
@@ -442,12 +443,82 @@ export class DataLoader {
 
     /**
      * Get a specific layer from pre-processed data
+     * Handles both slim format (v=1, l.sw) and GeoJSON format (version=1, layers.streetSweeping)
      * @param {string} layerName Layer name (streetSweeping, parkingMeters, rppZones, blueZones)
-     * @returns {Promise<Object>} GeoJSON data for the layer
+     * @returns {Promise<Object>} GeoJSON-compatible data for the layer
      */
     async getLayer(layerName) {
         const data = await this.fetchPreprocessedData();
-        return data.layers[layerName] || null;
+
+        // Map layer names to slim format keys
+        const slimKeys = {
+            streetSweeping: 'sw',
+            parkingMeters: 'pm',
+            rppZones: 'rpp',
+            blueZones: 'bz'
+        };
+
+        // Check for slim format (has 'l' instead of 'layers')
+        const layers = data.l || data.layers;
+        if (!layers) return null;
+
+        // Get layer data (try slim key first, then full name)
+        const slimKey = slimKeys[layerName];
+        let layerData = layers[slimKey] || layers[layerName];
+        if (!layerData) return null;
+
+        // If slim format (array of features), convert to GeoJSON-like structure
+        if (Array.isArray(layerData)) {
+            return this.convertSlimToGeoJSON(layerName, layerData);
+        }
+
+        return layerData;
+    }
+
+    /**
+     * Convert slim format features to GeoJSON-compatible format
+     * @param {string} layerName Layer name
+     * @param {Array} features Slim format features
+     * @returns {Object} GeoJSON-like FeatureCollection
+     */
+    convertSlimToGeoJSON(layerName, features) {
+        const geomTypes = { 'L': 'LineString', 'P': 'Point', 'Y': 'Polygon' };
+
+        const converted = features.map(f => {
+            const geomType = geomTypes[f.g] || f.g;
+            const props = {};
+
+            // Map slim keys to full property names based on layer
+            if (layerName === 'streetSweeping') {
+                if (f.d !== undefined) props.dayIndex = f.d;
+                if (f.s !== undefined) props.startMin = f.s;
+                if (f.e !== undefined) props.endMin = f.e;
+                if (f.n) props.streetName = f.n;
+                if (f.sd) props.side = f.sd;
+            } else if (layerName === 'parkingMeters') {
+                if (f.n) props.streetName = f.n;
+                if (f.r) props.rates = f.r;
+                if (f.a !== undefined) props.active = f.a;
+                if (f.mt) props.meterType = f.mt;
+            } else if (layerName === 'rppZones') {
+                if (f.z) props.zone = f.z;
+                if (f.hr !== undefined) props.hrLimit = f.hr;
+            } else if (layerName === 'blueZones') {
+                if (f.ad) props.address = f.ad;
+                if (f.lg) props.legend = f.lg;
+            }
+
+            return {
+                type: 'Feature',
+                geometry: { type: geomType, coordinates: f.c },
+                properties: props
+            };
+        });
+
+        return {
+            type: 'FeatureCollection',
+            features: converted
+        };
     }
 
     /**

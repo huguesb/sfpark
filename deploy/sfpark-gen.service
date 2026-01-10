@@ -1,14 +1,14 @@
 [Unit]
 Description=SF Park Data Generator
-Documentation=file:///opt/sfpark/docs/DATA_FORMAT.md
 After=network-online.target
 Wants=network-online.target
+OnFailure=notify-failure@%n.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/sfpark/bin/sfpark-gen -output /var/www/sfpark/data.json
-User=www-data
-Group=www-data
+ExecStart=/opt/apps/sfpark/sfpark-gen -output /srv/www/app.betakappaphi.com/sfpark/data -timeout 120s
+User=http
+Group=http
 
 # Logging
 StandardOutput=journal
@@ -19,8 +19,5 @@ SyslogIdentifier=sfpark-gen
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/www/sfpark
+ReadWritePaths=/srv/www/app.betakappaphi.com/sfpark
 PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target

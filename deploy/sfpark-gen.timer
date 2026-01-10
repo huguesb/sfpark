@@ -1,13 +1,12 @@
 [Unit]
 Description=SF Park Data Generator Timer
-Documentation=file:///opt/sfpark/docs/DATA_FORMAT.md
 
 [Timer]
-# Run hourly, but with some randomized delay to avoid thundering herd
+# Run hourly with randomized delay to avoid thundering herd
 OnCalendar=hourly
 RandomizedDelaySec=300
 
-# Also run shortly after boot (in case data is stale)
+# Run shortly after boot if data is stale
 OnBootSec=2min
 
 # Persist timer across reboots
