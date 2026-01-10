@@ -35,16 +35,9 @@ export function initializeMap() {
         renderer: canvasRenderer  // Canvas renderer with tolerance
     });
 
-    // Add CartoDB Voyager tile layer (very minimal, streets and labels only, no building detail)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-        bounds: SF_BOUNDS,
-        maxZoom: 19,
-        subdomains: 'abcd'
-    }).addTo(map);
-
-    // Add just the street labels on top
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png', {
+    // Add CartoDB Positron tile layer (lightest/simplest basemap)
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/">CARTO</a>',
         bounds: SF_BOUNDS,
         maxZoom: 19,
         subdomains: 'abcd'
