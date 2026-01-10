@@ -683,52 +683,17 @@ export class LayerManager {
                 }
             });
         } else {
-            // Other layers: Use click popup with smart placement
+            // Other layers: Use click popup
             layer.on('click', (e) => {
                 console.log('Street click event fired', layerName, feature.properties.street_name || feature.properties.streetname);
 
                 // Get feature color for the color bar
                 const featureColor = this.getFeatureStyle(layerName, feature).color;
-
-                // Calculate smart popup placement based on viewport position
-                const point = this.map.latLngToContainerPoint(e.latlng);
-                const mapSize = this.map.getSize();
-
-                // Calculate available space in each direction
-                const spaceTop = point.y;
-                const spaceBottom = mapSize.y - point.y;
-                const spaceLeft = point.x;
-                const spaceRight = mapSize.x - point.x;
-
-                // Determine best placement direction
-                let className = 'street-popup';
-                let offset = [0, 0];
-
-                // Find direction with most space
-                const maxSpace = Math.max(spaceTop, spaceBottom, spaceLeft, spaceRight);
-                if (maxSpace === spaceBottom && spaceBottom > 80) {
-                    className += ' popup-below';
-                    offset = [0, 10];
-                } else if (maxSpace === spaceLeft && spaceLeft > 150) {
-                    className += ' popup-left';
-                    offset = [-10, 0];
-                } else if (maxSpace === spaceRight && spaceRight > 150) {
-                    className += ' popup-right';
-                    offset = [10, 0];
-                } else {
-                    // Default: above
-                    offset = [0, -10];
-                }
-
                 const content = this.createCompactStreetPopup(layerName, feature.properties, featureColor);
-                console.log('Opening street popup at', e.latlng);
 
                 const popup = L.popup({
-                    className: className,
-                    closeButton: true,
-                    offset: offset,
-                    autoPan: true,
-                    autoPanPadding: [20, 20]
+                    className: 'street-popup',
+                    closeButton: true
                 })
                     .setLatLng(e.latlng)
                     .setContent(content);

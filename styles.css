@@ -677,37 +677,6 @@ body {
     font-size: 12px;
 }
 
-/* Street popup positioned below */
-.street-popup.popup-below .leaflet-popup-content-wrapper {
-    margin-top: 12px;
-}
-
-.street-popup.popup-below .leaflet-popup-tip-container {
-    top: -12px;
-    transform: rotate(180deg);
-}
-
-/* Street popup positioned left */
-.street-popup.popup-left .leaflet-popup-content-wrapper {
-    margin-right: 12px;
-}
-
-.street-popup.popup-left .leaflet-popup-tip-container {
-    right: -12px;
-    left: auto;
-    transform: rotate(90deg);
-}
-
-/* Street popup positioned right */
-.street-popup.popup-right .leaflet-popup-content-wrapper {
-    margin-left: 12px;
-}
-
-.street-popup.popup-right .leaflet-popup-tip-container {
-    left: -12px;
-    transform: rotate(-90deg);
-}
-
 /* Utility Classes */
 .hidden {
     display: none !important;
