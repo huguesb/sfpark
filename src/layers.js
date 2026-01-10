@@ -626,17 +626,24 @@ export class LayerManager {
                 const spaceAbove = point.y;
                 const spaceBelow = mapSize.y - point.y;
 
-                // Default to below, but use above if more room there
-                const offset = spaceAbove > spaceBelow ? [0, -10] : [0, 10];
+                // Get zone color for border styling
+                const zoneName = feature.properties.zone || feature.properties.RPPAREA1?.trim();
+                const zoneColor = this.getZoneColorByName(zoneName);
 
-                // Show popup on hover with smart positioning
-                const content = this.createFeaturePopup(layerName, feature.properties);
+                // Create popup content with zone color
+                const content = this.createZoneHoverPopup(feature.properties, zoneColor);
+
+                // Use CSS class to flip popup when more space below
+                const popupBelow = spaceBelow > spaceAbove;
+                const className = popupBelow ? 'zone-popup zone-popup-below' : 'zone-popup';
+
                 hoverPopup = L.popup({
                     closeButton: false,
                     autoClose: false,
                     closeOnClick: false,
-                    offset: offset,
-                    autoPan: false  // Don't auto-pan on hover
+                    className: className,
+                    offset: popupBelow ? [0, 0] : [0, 0],
+                    autoPan: false
                 })
                     .setLatLng(e.latlng)
                     .setContent(content)
@@ -774,6 +781,29 @@ export class LayerManager {
                 ${props.FROM_TIME && props.TO_TIME ? `<p><strong>Hours:</strong> ${props.FROM_TIME} - ${props.TO_TIME}</p>` : ''}
                 ${props.DAYS ? `<p><strong>Days:</strong> ${props.DAYS}</p>` : ''}
                 ${props.EXCEPTIONS ? `<p class="text-small"><em>${props.EXCEPTIONS}</em></p>` : ''}
+            </div>
+        `;
+    }
+
+    /**
+     * Create compact hover popup for zones
+     * @param {Object} props Feature properties
+     * @param {string} zoneColor Color for the zone border
+     * @returns {string} HTML content
+     */
+    createZoneHoverPopup(props, zoneColor) {
+        const zoneName = props.zone || props.RPPAREA1?.trim();
+        const timeLimit = props.HRLIMIT ? `${props.HRLIMIT}hr limit` : '';
+        const hours = props.FROM_TIME && props.TO_TIME ? `${props.FROM_TIME}–${props.TO_TIME}` : '';
+        const days = props.DAYS || '';
+
+        // Combine time info on one line
+        const timeInfo = [timeLimit, hours, days].filter(Boolean).join(' · ');
+
+        return `
+            <div class="zone-hover-popup" style="border-color: ${zoneColor}">
+                <strong>RPP Zone ${zoneName || '?'}</strong>
+                ${timeInfo ? `<div class="zone-time-info">${timeInfo}</div>` : ''}
             </div>
         `;
     }

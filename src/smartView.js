@@ -149,14 +149,34 @@ export class SmartViewController {
             this.updateZoneDisplay(savedZone);
         }
 
-        // Set up custom dropdown
+        // Set up custom dropdown with fixed positioning to escape overflow container
         const zoneButton = document.getElementById('rpp-zone-select');
         const zoneDropdown = document.getElementById('rpp-zone-dropdown');
 
+        const positionDropdown = () => {
+            const rect = zoneButton.getBoundingClientRect();
+            zoneDropdown.style.position = 'fixed';
+            zoneDropdown.style.top = `${rect.bottom + 4}px`;
+            zoneDropdown.style.left = `${rect.left}px`;
+            zoneDropdown.style.width = `${rect.width}px`;
+        };
+
         zoneButton.addEventListener('click', (e) => {
             e.stopPropagation();
+            if (zoneDropdown.classList.contains('hidden')) {
+                positionDropdown();
+            }
             zoneDropdown.classList.toggle('hidden');
         });
+
+        // Reposition on scroll/resize while open
+        const reposition = () => {
+            if (!zoneDropdown.classList.contains('hidden')) {
+                positionDropdown();
+            }
+        };
+        window.addEventListener('scroll', reposition, true);
+        window.addEventListener('resize', reposition);
 
         // Close dropdown when clicking outside
         document.addEventListener('click', (e) => {

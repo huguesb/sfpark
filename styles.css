@@ -607,6 +607,44 @@ body {
     color: var(--text-primary);
 }
 
+/* Zone Hover Popup - Compact styling */
+.zone-popup .leaflet-popup-content-wrapper {
+    padding: 0;
+    border-radius: 6px;
+}
+
+.zone-popup .leaflet-popup-content {
+    margin: 0;
+}
+
+.zone-hover-popup {
+    padding: 8px 12px;
+    border-left: 4px solid;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.zone-hover-popup strong {
+    font-size: 14px;
+    display: block;
+}
+
+.zone-time-info {
+    color: var(--text-secondary);
+    margin-top: 2px;
+    font-size: 12px;
+}
+
+/* Zone popup positioned below cursor */
+.zone-popup-below .leaflet-popup-content-wrapper {
+    margin-top: 12px;
+}
+
+.zone-popup-below .leaflet-popup-tip-container {
+    top: -12px;
+    transform: rotate(180deg);
+}
+
 /* Utility Classes */
 .hidden {
     display: none !important;
@@ -743,17 +781,15 @@ body {
 }
 
 .custom-select-dropdown {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    right: 0;
+    /* Position set dynamically via JS for fixed positioning */
+    position: fixed;
     background: white;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-    max-height: 300px;
+    max-height: min(300px, 50vh);
     overflow-y: auto;
-    z-index: 1001;
+    z-index: 2000;
 }
 
 .custom-select-dropdown.hidden {
