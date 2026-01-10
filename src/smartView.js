@@ -14,7 +14,6 @@ export class SmartViewController {
 
         this.initializeControls();
         this.initializeSmartColors();
-        this.updateCurrentTimeDisplay();
         this.startTimeUpdateInterval();
     }
 
@@ -46,25 +45,24 @@ export class SmartViewController {
                         Switch to Detailed View
                     </button>
                 </div>
-                <div class="control-row time-controls">
-                    <div class="current-time">
-                        <span class="time-label">Now:</span>
-                        <span id="current-time-display">--</span>
-                    </div>
-                    <div class="predict-time">
-                        <label for="predict-day">Predict for:</label>
-                        <select id="predict-day">
-                            <option value="">Now</option>
-                            <option value="0">Sunday</option>
-                            <option value="1">Monday</option>
-                            <option value="2">Tuesday</option>
-                            <option value="3">Wednesday</option>
-                            <option value="4">Thursday</option>
-                            <option value="5">Friday</option>
-                            <option value="6">Saturday</option>
-                        </select>
-                        <input type="time" id="predict-time" value="12:00" />
-                    </div>
+                <div class="control-row time-controls" id="simple-time-controls">
+                    <label class="time-label">Safe to park:</label>
+                    <select id="predict-day">
+                        <option value="0">Sun</option>
+                        <option value="1">Mon</option>
+                        <option value="2">Tue</option>
+                        <option value="3">Wed</option>
+                        <option value="4">Thu</option>
+                        <option value="5">Fri</option>
+                        <option value="6">Sat</option>
+                    </select>
+                    <input type="time" id="predict-time" />
+                    <button type="button" id="time-reset-btn" class="time-reset-btn" title="Reset to current time">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M2 8a6 6 0 1 1 1.5 4"/>
+                            <path d="M2 12V8h4"/>
+                        </svg>
+                    </button>
                 </div>
 
                 <!-- Layer toggles (only visible in detailed mode) -->
@@ -203,69 +201,68 @@ export class SmartViewController {
         // Time prediction controls
         const predictDay = document.getElementById('predict-day');
         const predictTime = document.getElementById('predict-time');
+        const resetBtn = document.getElementById('time-reset-btn');
 
-        // Always initialize to current time on page load (don't persist prediction)
-        const now = new Date();
-        const hours = String(now.getHours()).padStart(2, '0');
-        const minutes = String(now.getMinutes()).padStart(2, '0');
-        predictTime.value = `${hours}:${minutes}`;
-        predictDay.value = '';  // Always start with "Now"
-
-        // Ensure predicted time is null on initialization
-        this.predictedDay = null;
-        this.predictedTime = null;
+        // Initialize to current time
+        this.resetToCurrentTime();
 
         predictDay.addEventListener('change', (e) => {
-            this.setPredictedTime(e.target.value, predictTime.value);
+            this.setPredictedTime(parseInt(e.target.value), predictTime.value);
         });
 
         predictTime.addEventListener('change', (e) => {
-            this.setPredictedTime(predictDay.value, e.target.value);
+            this.setPredictedTime(parseInt(predictDay.value), e.target.value);
+        });
+
+        // Reset button handler
+        resetBtn.addEventListener('click', () => {
+            this.resetToCurrentTime();
+            this.refreshStreetSweeping();
         });
     }
 
     /**
+     * Reset time controls to current day/time
+     */
+    resetToCurrentTime() {
+        const now = new Date();
+        const predictDay = document.getElementById('predict-day');
+        const predictTime = document.getElementById('predict-time');
+
+        predictDay.value = String(now.getDay());
+        const hours = String(now.getHours()).padStart(2, '0');
+        const minutes = String(now.getMinutes()).padStart(2, '0');
+        predictTime.value = `${hours}:${minutes}`;
+
+        this.predictedDay = now.getDay();
+        this.predictedTime = `${hours}:${minutes}`;
+    }
+
+    /**
      * Set predicted time for smart view
-     * @param {string} dayValue Day of week (0-6) or empty for current
+     * @param {number} dayValue Day of week (0-6)
      * @param {string} timeValue Time in HH:MM format
      */
     setPredictedTime(dayValue, timeValue) {
-        if (dayValue === '') {
-            // Reset to current time
-            this.predictedDay = null;
-            this.predictedTime = null;
-        } else {
-            this.predictedDay = parseInt(dayValue);
-            this.predictedTime = timeValue;
-        }
-
-        console.log(`Predicted time set: ${dayValue === '' ? 'Now' : `Day ${this.predictedDay}, ${this.predictedTime}`}`);
+        this.predictedDay = dayValue;
+        this.predictedTime = timeValue;
 
         // Refresh street sweeping colors with new prediction
         this.refreshStreetSweeping();
     }
 
     /**
-     * Update current time display
+     * Check if current selection matches real current time (for auto-refresh logic)
+     * @returns {boolean}
      */
-    updateCurrentTimeDisplay() {
-        const display = document.getElementById('current-time-display');
-        if (!display) return;
-
+    isShowingCurrentTime() {
         const now = new Date();
-        const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        const dayName = days[now.getDay()];
-        const hours = now.getHours();
-        const minutes = now.getMinutes();
-        const ampm = hours >= 12 ? 'PM' : 'AM';
-        const displayHours = hours % 12 || 12;
-        const displayMinutes = minutes < 10 ? '0' + minutes : minutes;
-
-        display.textContent = `${dayName} ${displayHours}:${displayMinutes} ${ampm}`;
+        return this.predictedDay === now.getDay() &&
+               this.predictedTime === `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     }
 
     /**
-     * Start interval to update current time display
+     * Start interval to update time display if showing current time
      */
     startTimeUpdateInterval() {
         // Track last refresh state to avoid unnecessary re-renders
@@ -274,10 +271,8 @@ export class SmartViewController {
 
         // Update every minute
         setInterval(() => {
-            this.updateCurrentTimeDisplay();
-
-            // Only refresh colors if using current time in simple mode
-            if (this.predictedDay === null && this.currentMode === 'simple') {
+            // Only auto-update if still showing current time in simple mode
+            if (this.isShowingCurrentTime() && this.currentMode === 'simple') {
                 const now = new Date();
                 const currentDay = now.getDay();
                 const currentHour = now.getHours();
@@ -563,15 +558,19 @@ export class SmartViewController {
     toggleView() {
         const button = document.getElementById('view-toggle');
         const detailedLayers = document.getElementById('detailed-layers');
+        const timeControls = document.getElementById('simple-time-controls');
 
         if (this.currentMode === 'simple') {
             // Switch to detailed
             this.currentMode = 'detailed';
             button.textContent = 'Switch to Simple View';
 
-            // Show layer checkboxes
+            // Show layer checkboxes, hide time controls
             if (detailedLayers) {
                 detailedLayers.classList.remove('hidden');
+            }
+            if (timeControls) {
+                timeControls.classList.add('hidden');
             }
 
             // Apply zone filter (respects dropdown selection)
@@ -585,9 +584,12 @@ export class SmartViewController {
             this.currentMode = 'simple';
             button.textContent = 'Switch to Detailed View';
 
-            // Hide layer checkboxes
+            // Hide layer checkboxes, show time controls
             if (detailedLayers) {
                 detailedLayers.classList.add('hidden');
+            }
+            if (timeControls) {
+                timeControls.classList.remove('hidden');
             }
 
             // Hide extra layers, show only street sweeping and RPP

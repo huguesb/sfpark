@@ -839,57 +839,69 @@ body {
     transform: translateY(1px);
 }
 
-/* Time Controls */
+/* Time Controls - Single row "Safe to park:" */
 .time-controls {
-    flex-direction: column;
-    align-items: stretch;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
     padding-top: 8px;
     border-top: 1px solid var(--border-color);
 }
 
-.current-time {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-}
-
-.time-label {
-    font-weight: 500;
-    color: var(--text-secondary);
-}
-
-#current-time-display {
-    color: var(--text-primary);
-    font-weight: 500;
-}
-
-.predict-time {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-}
-
-.predict-time label {
+.time-controls .time-label {
     font-size: 14px;
     font-weight: 500;
     color: var(--text-primary);
+    white-space: nowrap;
 }
 
 #predict-day {
-    min-width: 110px;
+    min-width: 70px;
+    padding: 4px 8px;
+    font-size: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
 }
 
 #predict-time {
-    min-width: 100px;
+    min-width: 90px;
+    padding: 4px 8px;
+    font-size: 14px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
 }
 
-/* Detailed Layers Section */
+.time-reset-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: var(--bg-gray);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    transition: all 0.2s;
+}
+
+.time-reset-btn:hover {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+    color: white;
+}
+
+.time-reset-btn:active {
+    transform: scale(0.95);
+}
+
+/* Detailed Layers Section - Compact */
 .detailed-layers {
-    padding-top: 12px;
-    margin-top: 12px;
+    padding-top: 8px;
+    margin-top: 8px;
     border-top: 1px solid var(--border-color);
 }
 
@@ -898,16 +910,16 @@ body {
 }
 
 .layers-header {
-    font-size: 14px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text-secondary);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    margin-bottom: 12px;
+    margin-bottom: 6px;
 }
 
 .detailed-layers .layer-toggle {
-    margin-bottom: 12px;
+    margin-bottom: 4px;
     position: relative;
 }
 
@@ -915,8 +927,8 @@ body {
     display: flex;
     align-items: center;
     cursor: pointer;
-    padding: 8px;
-    border-radius: 6px;
+    padding: 4px 6px;
+    border-radius: 4px;
     transition: background-color 0.2s;
 }
 
@@ -925,9 +937,9 @@ body {
 }
 
 .detailed-layers .layer-toggle input[type="checkbox"] {
-    width: 20px;
-    height: 20px;
-    margin-right: 12px;
+    width: 16px;
+    height: 16px;
+    margin-right: 8px;
     cursor: pointer;
 }
 
@@ -951,7 +963,7 @@ body {
 
 .detailed-layers .layer-toggle span {
     flex: 1;
-    font-size: 15px;
+    font-size: 13px;
 }
 
 /* Responsive adjustments */
@@ -1010,65 +1022,56 @@ body {
     /* Time controls more compact */
     .time-controls {
         padding-top: 6px;
-        margin-top: 6px;
-        gap: 6px;
+        gap: 4px;
     }
 
-    .current-time {
+    .time-controls .time-label {
         font-size: 12px;
-    }
-
-    .predict-time {
-        flex-direction: row;
-        flex-wrap: nowrap;
-        align-items: center;
-    }
-
-    .predict-time label {
-        font-size: 12px;
-        white-space: nowrap;
-        margin-right: 6px;
     }
 
     #predict-day,
     #predict-time {
-        flex: 1;
-        min-width: 70px;
+        min-width: 60px;
         font-size: 12px;
-        padding: 4px 8px;
+        padding: 3px 6px;
     }
 
-    /* Detailed layers more compact */
+    .time-reset-btn {
+        width: 28px;
+        height: 28px;
+    }
+
+    /* Detailed layers even more compact on mobile */
     .detailed-layers {
-        padding-top: 8px;
-        margin-top: 8px;
+        padding-top: 6px;
+        margin-top: 6px;
     }
 
     .layers-header {
-        font-size: 12px;
-        margin-bottom: 6px;
+        font-size: 11px;
+        margin-bottom: 4px;
     }
 
     .detailed-layers .layer-toggle {
-        margin-bottom: 6px;
+        margin-bottom: 2px;
     }
 
     .detailed-layers .layer-toggle label {
-        padding: 4px;
+        padding: 3px 4px;
     }
 
     .detailed-layers .layer-toggle input[type="checkbox"] {
-        width: 16px;
-        height: 16px;
-        margin-right: 8px;
+        width: 14px;
+        height: 14px;
+        margin-right: 6px;
     }
 
     .detailed-layers .layer-toggle span {
-        font-size: 13px;
+        font-size: 12px;
     }
 
     .feature-count {
-        font-size: 11px;
+        font-size: 10px;
     }
 }
 
