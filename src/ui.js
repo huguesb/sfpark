@@ -78,12 +78,47 @@ export class UIController {
             }
         });
 
+        // Position dropdown with fixed positioning to escape container overflow
+        const positionDropdown = () => {
+            const rect = filterBtn.getBoundingClientRect();
+            const viewportHeight = window.innerHeight;
+            const dropdownHeight = 280; // approximate max height
+
+            dropdown.style.position = 'fixed';
+            dropdown.style.left = `${rect.left}px`;
+            dropdown.style.minWidth = `${rect.width}px`;
+
+            // Position above or below based on available space
+            if (rect.bottom + dropdownHeight > viewportHeight && rect.top > dropdownHeight) {
+                // Position above
+                dropdown.style.top = 'auto';
+                dropdown.style.bottom = `${viewportHeight - rect.top + 4}px`;
+            } else {
+                // Position below
+                dropdown.style.top = `${rect.bottom + 4}px`;
+                dropdown.style.bottom = 'auto';
+            }
+        };
+
         // Toggle dropdown
         filterBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            const isOpen = dropdown.classList.toggle('show');
-            filterBtn.classList.toggle('active', isOpen);
+            const willOpen = !dropdown.classList.contains('show');
+            if (willOpen) {
+                positionDropdown();
+            }
+            dropdown.classList.toggle('show', willOpen);
+            filterBtn.classList.toggle('active', willOpen);
         });
+
+        // Reposition on scroll/resize while open
+        const reposition = () => {
+            if (dropdown.classList.contains('show')) {
+                positionDropdown();
+            }
+        };
+        window.addEventListener('scroll', reposition, true);
+        window.addEventListener('resize', reposition);
 
         // Close dropdown when clicking outside
         document.addEventListener('click', (e) => {
@@ -97,6 +132,11 @@ export class UIController {
         dropdown.addEventListener('click', (e) => {
             e.stopPropagation();
         });
+
+        // Intercept scroll events inside dropdown to prevent map zoom
+        dropdown.addEventListener('wheel', (e) => {
+            e.stopPropagation();
+        }, { passive: true });
 
         // Apply filters when day checkboxes change
         dayCheckboxes.forEach(checkbox => {

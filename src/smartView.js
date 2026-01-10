@@ -194,6 +194,11 @@ export class SmartViewController {
             }
         });
 
+        // Intercept scroll events inside dropdown to prevent map zoom
+        zoneDropdown.addEventListener('wheel', (e) => {
+            e.stopPropagation();
+        }, { passive: true });
+
         document.getElementById('view-toggle').addEventListener('click', () => {
             this.toggleView();
         });
