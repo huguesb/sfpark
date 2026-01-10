@@ -181,10 +181,8 @@ export class SmartViewController {
         this.selectedZone = zone || null;
         console.log(`Selected permit zone: ${zone || 'None'}`);
 
-        // Filter RPP layer to show only selected zone
-        if (this.currentMode === 'simple') {
-            this.applyZoneFilter();
-        }
+        // Apply filter immediately (works in both modes)
+        this.applyZoneFilter();
     }
 
     /**
@@ -192,14 +190,24 @@ export class SmartViewController {
      */
     applyZoneFilter() {
         const layer = this.layerManager.activeLayers.get('parkingRegulations');
-        if (!layer) return;
+        if (!layer) {
+            console.warn('RPP layer not loaded yet, cannot apply filter');
+            return;
+        }
 
         layer.eachLayer((sublayer) => {
             const zone = sublayer.feature?.properties?.zone;
+            const baseStyle = this.layerManager.getFeatureStyle('parkingRegulations', sublayer.feature);
 
-            if (!this.selectedZone || zone === this.selectedZone) {
-                // Show this zone
-                sublayer.setStyle({ opacity: 0.7, fillOpacity: 0.2 });
+            // In simple mode with a zone selected, filter
+            // In detailed mode, show all zones
+            const shouldShow = this.currentMode === 'detailed' ||
+                               !this.selectedZone ||
+                               zone === this.selectedZone;
+
+            if (shouldShow) {
+                // Show this zone with proper styling
+                sublayer.setStyle({ ...baseStyle, opacity: 0.7, fillOpacity: 0.2 });
                 sublayer._isFiltered = false;
             } else {
                 // Hide other zones
@@ -207,6 +215,8 @@ export class SmartViewController {
                 sublayer._isFiltered = true;
             }
         });
+
+        console.log(`Zone filter applied: showing ${this.selectedZone || 'all zones'}`);
     }
 
     /**
@@ -214,26 +224,33 @@ export class SmartViewController {
      */
     toggleView() {
         const button = document.getElementById('view-toggle');
+        const controlPanel = document.querySelector('.control-panel');
 
         if (this.currentMode === 'simple') {
             // Switch to detailed
             this.currentMode = 'detailed';
             button.textContent = 'Switch to Simple View';
 
-            // Show all layers
-            this.showDetailedLayers();
+            // Show control panel (layer checkboxes)
+            if (controlPanel) {
+                controlPanel.style.display = 'block';
+            }
+
+            // Show all zones (remove filtering)
+            this.applyZoneFilter();
 
             // Re-color street sweeping with day-based colors
             this.refreshStreetSweeping();
-
-            // Show all zones
-            this.selectedZone = null;
-            document.getElementById('rpp-zone-select').value = '';
 
         } else {
             // Switch to simple
             this.currentMode = 'simple';
             button.textContent = 'Switch to Detailed View';
+
+            // Hide control panel (layer checkboxes)
+            if (controlPanel) {
+                controlPanel.style.display = 'none';
+            }
 
             // Hide extra layers, show only street sweeping and RPP
             this.showSimpleLayers();
@@ -241,9 +258,11 @@ export class SmartViewController {
             // Re-color street sweeping with smart colors
             this.refreshStreetSweeping();
 
-            // Apply zone filter if selected
+            // Apply zone filter if one is selected
             this.applyZoneFilter();
         }
+
+        console.log(`Switched to ${this.currentMode} mode`);
     }
 
     /**
@@ -287,13 +306,18 @@ export class SmartViewController {
      */
     refreshStreetSweeping() {
         const layer = this.layerManager.activeLayers.get('streetSweeping');
-        if (!layer) return;
+        if (!layer) {
+            console.warn('Street sweeping layer not loaded, cannot refresh colors');
+            return;
+        }
 
-        // Re-apply styles
+        // Re-apply styles (will use smart or detailed colors based on mode)
         layer.eachLayer((sublayer) => {
             const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
             sublayer.setStyle(style);
         });
+
+        console.log(`Street sweeping colors refreshed (${this.currentMode} mode)`);
     }
 
     /**
@@ -305,11 +329,22 @@ export class SmartViewController {
         // Start in simple mode
         this.currentMode = 'simple';
 
+        // Hide control panel (layer checkboxes) in simple mode
+        const controlPanel = document.querySelector('.control-panel');
+        if (controlPanel) {
+            controlPanel.style.display = 'none';
+        }
+
         // Load street sweeping layer (needed for smart colors)
         await this.layerManager.toggleLayer('streetSweeping', true);
 
         // Load RPP layer
         await this.layerManager.toggleLayer('parkingRegulations', true);
+
+        // Apply any zone filter that was set before layer loaded
+        if (this.selectedZone) {
+            this.applyZoneFilter();
+        }
 
         console.log('✓ Smart view initialized');
     }
