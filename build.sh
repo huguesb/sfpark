@@ -4,6 +4,7 @@
 #
 # Produces (in dist/, rsynced to /opt/apps/sfpark/ on VPS):
 #   sfpark-gen           - CLI binary
+#   install.sh           - VPS installation script
 #   nginx.conf           - nginx location config (included by vhost)
 #   sfpark-gen.service   - systemd oneshot service
 #   sfpark-gen.timer     - systemd hourly timer
@@ -22,12 +23,13 @@ mkdir -p dist
 # Copy artifacts
 echo "Copying artifacts to dist/..."
 cp sfpark-gen dist/
+cp deploy/install.sh dist/
 cp deploy/nginx.conf dist/
 cp deploy/sfpark-gen.service dist/
 cp deploy/sfpark-gen.timer dist/
 
-# Make binary executable
-chmod +x dist/sfpark-gen
+# Make scripts executable
+chmod +x dist/sfpark-gen dist/install.sh
 
 echo "=== Build complete ==="
 ls -la dist/
