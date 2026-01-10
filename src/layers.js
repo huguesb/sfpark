@@ -1036,13 +1036,21 @@ export class LayerManager {
 
     /** Handle zone click - show popup (but prioritize street segments) */
     _onZoneClick(e) {
+        console.log('=== Zone click ===');
+        console.log('  latlng:', e.latlng);
+        console.log('  _canvasStreetLayer:', !!this._canvasStreetLayer);
+
         const layer = e.target;
-        if (layer._isFiltered) return;
+        if (layer._isFiltered) {
+            console.log('  layer is filtered, ignoring');
+            return;
+        }
 
         // First check if there's a street segment at this location
         // Street segments should take priority over zone polygons
         if (this._canvasStreetLayer) {
             const segment = this._canvasStreetLayer._hitTestLatLng(e.latlng);
+            console.log('  street segment found:', !!segment);
             if (segment) {
                 // Show street popup instead of zone popup
                 const content = this.createCompactStreetPopup('streetSweeping', segment.props, segment.color);
