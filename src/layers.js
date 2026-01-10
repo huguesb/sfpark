@@ -1060,17 +1060,19 @@ export class LayerManager {
                     return false;
                 }
 
-                // For weekday matching, check if day name starts with any of the filter values
-                // Note: SF data uses abbreviated day names (Mon, Tues, Wed, etc.)
+                // For weekday matching, compare day indices
+                // Filter values are strings like "0", "1", ..., "7"
+                // Props.d is the day index (0=Sun, 1=Mon, ..., 6=Sat, 7=Holiday)
                 if (key === 'weekday') {
-                    if (!propValue) {
-                        // No weekday data - filter out
+                    const dayIndex = props.d;
+                    if (dayIndex === undefined || dayIndex === null) {
+                        // No day data - filter out
                         return false;
                     }
-                    const matches = value.some(day =>
-                        propValue.toLowerCase().startsWith(day.toLowerCase().substring(0, 3))
-                    );
-                    if (!matches) return false;
+                    // Convert day index to string for comparison with checkbox values
+                    if (!value.includes(String(dayIndex))) {
+                        return false;
+                    }
                 } else if (!value.includes(propValue)) {
                     return false;
                 }

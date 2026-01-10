@@ -105,32 +105,36 @@ export class SmartViewController {
                         <div class="day-filter-dropdown" id="sweeping-filter-dropdown">
                             <div class="day-filter-header">Filter Days:</div>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Monday" class="filter-sweeping-day" checked>
+                                <input type="checkbox" value="0" class="filter-sweeping-day" checked>
+                                <span>Sunday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="1" class="filter-sweeping-day" checked>
                                 <span>Monday</span>
                             </label>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Tuesday" class="filter-sweeping-day" checked>
+                                <input type="checkbox" value="2" class="filter-sweeping-day" checked>
                                 <span>Tuesday</span>
                             </label>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Wednesday" class="filter-sweeping-day" checked>
+                                <input type="checkbox" value="3" class="filter-sweeping-day" checked>
                                 <span>Wednesday</span>
                             </label>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Thursday" class="filter-sweeping-day" checked>
+                                <input type="checkbox" value="4" class="filter-sweeping-day" checked>
                                 <span>Thursday</span>
                             </label>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Friday" class="filter-sweeping-day" checked>
+                                <input type="checkbox" value="5" class="filter-sweeping-day" checked>
                                 <span>Friday</span>
                             </label>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Saturday" class="filter-sweeping-day" checked>
+                                <input type="checkbox" value="6" class="filter-sweeping-day" checked>
                                 <span>Saturday</span>
                             </label>
                             <label class="day-filter-item">
-                                <input type="checkbox" value="Sunday" class="filter-sweeping-day" checked>
-                                <span>Sunday</span>
+                                <input type="checkbox" value="7" class="filter-sweeping-day" checked>
+                                <span>Holiday</span>
                             </label>
                             <div class="day-filter-actions">
                                 <button class="day-filter-action" id="select-all-days">All</button>
@@ -153,6 +157,12 @@ export class SmartViewController {
                             <span>Accessible Parking</span>
                             <span class="feature-count" data-count="blueZones"></span>
                         </label>
+                    </div>
+
+                    <div class="control-row" style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-color);">
+                        <button id="view-toggle-detailed" class="view-toggle-btn">
+                            Switch to Simple View
+                        </button>
                     </div>
                 </div>
             </div>
@@ -232,6 +242,10 @@ export class SmartViewController {
         }, { passive: true });
 
         document.getElementById('view-toggle').addEventListener('click', () => {
+            this.toggleView();
+        });
+
+        document.getElementById('view-toggle-detailed').addEventListener('click', () => {
             this.toggleView();
         });
 
@@ -882,7 +896,8 @@ export class SmartViewController {
      * Toggle between simple and detailed view
      */
     toggleView() {
-        const button = document.getElementById('view-toggle');
+        const simpleButton = document.getElementById('view-toggle');
+        const detailedButton = document.getElementById('view-toggle-detailed');
         const detailedLayers = document.getElementById('detailed-layers');
         const simpleLegendRow = document.getElementById('simple-legend-row');
         const simpleSettings = document.getElementById('simple-settings');
@@ -890,7 +905,8 @@ export class SmartViewController {
         if (this.currentMode === 'simple') {
             // Switch to detailed
             this.currentMode = 'detailed';
-            button.textContent = 'Switch to Simple View';
+            if (simpleButton) simpleButton.textContent = 'Switch to Simple View';
+            if (detailedButton) detailedButton.textContent = 'Switch to Simple View';
 
             // Show layer checkboxes, hide simple mode UI
             if (detailedLayers) {
@@ -912,7 +928,8 @@ export class SmartViewController {
         } else {
             // Switch to simple
             this.currentMode = 'simple';
-            button.textContent = 'Switch to Detailed View';
+            if (simpleButton) simpleButton.textContent = 'Switch to Detailed View';
+            if (detailedButton) detailedButton.textContent = 'Switch to Detailed View';
 
             // Hide layer checkboxes, show simple mode UI
             if (detailedLayers) {
