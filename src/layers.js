@@ -11,14 +11,6 @@
 import { metersToGeoJSON } from './utils.js';
 import { CanvasStreetLayer } from './canvasStreetLayer.js';
 
-// Feature flag: use custom canvas layer for street sweeping
-// Provides better performance and z-ordering control
-const USE_CANVAS_LAYER = true;
-
-// Legacy feature flag: use VectorGrid for street sweeping
-// Disabled: popups don't work properly with VectorGrid
-const USE_VECTORGRID = false;
-
 // ============================================================================
 // Pre-allocated style object pools (created once, reused forever)
 // This eliminates ~38,000 object allocations per style refresh
@@ -203,11 +195,8 @@ export class LayerManager {
      * @param {string} layerName Name of the layer
      */
     async showLayer(layerName) {
-        console.log(`Showing layer: ${layerName}`);
-
         // If layer is already visible, do nothing
         if (this.isLayerVisible(layerName)) {
-            console.log(`Layer ${layerName} is already visible`);
             return;
         }
 
@@ -234,8 +223,6 @@ export class LayerManager {
         const layerGroup = this.createLayerGroup(layerName, data);
         this.layerGroups.set(layerName, layerGroup);
         layerGroup.addTo(this.map);
-
-        console.log(`Layer ${layerName} added to map`);
     }
 
     /**
@@ -273,23 +260,15 @@ export class LayerManager {
      * @param {string} layerName Name of the layer
      */
     hideLayer(layerName) {
-        console.log(`Hiding layer: ${layerName}`);
-
         const layerGroup = this.layerGroups.get(layerName);
         if (layerGroup) {
             // Clear sublayers and event handlers before removing to prevent memory leaks
-            // (VectorGrid doesn't have clearLayers, but that's fine - just remove it)
             if (layerGroup.clearLayers) {
                 layerGroup.clearLayers();
             }
             this.map.removeLayer(layerGroup);
             // Remove reference to allow garbage collection
             this.layerGroups.delete(layerName);
-
-            // Clear VectorGrid reference if this was the VectorGrid layer
-            if (this._vectorGridLayer === layerGroup) {
-                this._vectorGridLayer = null;
-            }
 
             // Clear CanvasStreetLayer reference if this was the canvas layer
             if (this._canvasStreetLayer === layerGroup) {
@@ -400,77 +379,13 @@ export class LayerManager {
         }
 
         // Use custom Canvas layer for street sweeping (best performance + z-ordering)
-        if (USE_CANVAS_LAYER && layerName === 'streetSweeping' && data.features) {
+        if (layerName === 'streetSweeping' && data.features) {
             return this.createCanvasStreetLayer(data);
         }
 
-        // Use VectorGrid for large street sweeping dataset (much more memory efficient)
-        if (USE_VECTORGRID && layerName === 'streetSweeping' && data.features && data.features.length > 1000) {
-            return this.createVectorGridLayer(layerName, data);
-        }
-
-        // Render all features (no viewport filtering - Canvas renderer handles 38K efficiently)
-        let processedData = data;
-
-        // For street sweeping, transform coordinates to show both sides as parallel lines
-        // Cache offset coordinates on features to avoid recalculating on every viewport refresh
-        if (layerName === 'streetSweeping' && processedData.features) {
-            // Check if we already calculated offsets (cached on data object)
-            if (!data._offsetsCalculated) {
-                console.log(`Calculating offsets for ${data.features.length} street sweeping features (one-time)...`);
-                let offsetCount = 0;
-
-                for (const feature of data.features) {
-                    // Skip features without valid LineString geometry
-                    if (!feature.geometry ||
-                        feature.geometry.type !== 'LineString' ||
-                        !feature.geometry.coordinates) continue;
-
-                    // Calculate and cache offset coordinates on the feature
-                    const offsetCoords = this.offsetLineForSide(
-                        feature.geometry.coordinates,
-                        feature
-                    );
-
-                    // Store offset coords in a separate property (don't modify original)
-                    // Check that we got valid offset coords back
-                    if (offsetCoords && offsetCoords.length >= 2 &&
-                        offsetCoords[0][0] !== feature.geometry.coordinates[0][0]) {
-                        feature._offsetCoords = offsetCoords;
-                        offsetCount++;
-                    }
-                }
-
-                data._offsetsCalculated = true;
-                console.log(`✓ Cached ${offsetCount} offset calculations`);
-            }
-
-            // Filter out invalid features and apply cached offsets
-            const validFeatures = processedData.features.filter(f => f.geometry && f.geometry.type);
-
-            // Create lightweight wrapper using cached offset coords
-            processedData = {
-                type: processedData.type,
-                features: validFeatures.map(feature => {
-                    if (feature._offsetCoords) {
-                        // Use cached offset - create minimal geometry wrapper
-                        return {
-                            type: 'Feature',
-                            properties: feature.properties,
-                            geometry: {
-                                type: 'LineString',
-                                coordinates: feature._offsetCoords
-                            }
-                        };
-                    }
-                    return feature;
-                })
-            };
-        }
-
-        // Create GeoJSON layer with styling
+        // Create GeoJSON layer with styling (used for parkingRegulations, blueZones)
         // All layers use the same 'dataPane' for proper Canvas hit testing
-        const geoJsonLayer = L.geoJSON(processedData, {
+        const geoJsonLayer = L.geoJSON(data, {
             pane: 'dataPane',
             interactive: true,  // Explicitly enable interactivity for Canvas renderer
             bubblingMouseEvents: false,  // Prevent events from bubbling to map
@@ -484,158 +399,11 @@ export class LayerManager {
         });
 
         // Update feature count in UI
-        if (processedData.features) {
-            this.updateFeatureCount(layerName, processedData.features.length);
+        if (data.features) {
+            this.updateFeatureCount(layerName, data.features.length);
         }
 
         return geoJsonLayer;
-    }
-
-    /**
-     * Create VectorGrid.Slicer layer for efficient rendering of large datasets
-     * This avoids creating per-feature Leaflet layer objects, dramatically reducing memory.
-     *
-     * @param {string} layerName Name of the layer
-     * @param {Object} data GeoJSON FeatureCollection
-     * @returns {L.VectorGrid.Slicer} VectorGrid layer
-     */
-    createVectorGridLayer(layerName, data) {
-        console.log(`Creating VectorGrid layer for ${layerName} (${data.features.length} features)...`);
-        const startTime = performance.now();
-
-        // Pre-process: apply coordinate offsets for L/R sides
-        // We need to do this before passing to VectorGrid since it slices the data
-        if (!data._offsetsCalculated) {
-            console.log('  Calculating coordinate offsets...');
-            for (const feature of data.features) {
-                if (!feature.geometry ||
-                    feature.geometry.type !== 'LineString' ||
-                    !feature.geometry.coordinates) continue;
-
-                const offsetCoords = this.offsetLineForSide(
-                    feature.geometry.coordinates,
-                    feature
-                );
-
-                if (offsetCoords && offsetCoords.length >= 2 &&
-                    offsetCoords[0][0] !== feature.geometry.coordinates[0][0]) {
-                    // Apply offset directly to geometry for VectorGrid
-                    feature.geometry.coordinates = offsetCoords;
-                }
-            }
-            data._offsetsCalculated = true;
-        }
-
-        // Reference to this for use in callbacks
-        const self = this;
-
-        // Create the VectorGrid.Slicer layer
-        // It slices GeoJSON into vector tiles client-side for efficient rendering
-        const vectorGrid = L.vectorGrid.slicer(data, {
-            // Rendering options
-            rendererFactory: L.canvas.tile,  // Use Canvas renderer
-            maxZoom: 20,
-            tolerance: 3,       // Simplification tolerance (higher = more simplified)
-            extent: 4096,       // Tile extent
-            buffer: 64,         // Tile buffer for line rendering at edges
-            indexMaxZoom: 14,   // Max zoom for spatial index
-            indexMaxPoints: 100000,
-
-            // Layer is named 'sliced' by default in VectorGrid.Slicer
-            vectorTileLayerStyles: {
-                sliced: function(properties, zoom) {
-                    // Check if feature is filtered out
-                    const filters = self.activeFilters.get('streetSweeping');
-                    if (filters && !self.matchesFilters(properties, filters)) {
-                        // Hidden: return invisible style
-                        return { opacity: 0, fill: false };
-                    }
-
-                    // Get color using existing logic
-                    const color = self.getStreetSweepingColor(properties);
-
-                    // Zoom-dependent line weight
-                    let weight;
-                    if (zoom < 14) weight = 2;
-                    else if (zoom < 16) weight = 3;
-                    else if (zoom < 18) weight = 4;
-                    else weight = 5;
-
-                    return {
-                        color: color,
-                        weight: weight,
-                        opacity: 0.85,
-                        fill: false
-                    };
-                }
-            },
-
-            // Enable interactivity
-            interactive: true,
-
-            // Assign unique ID to each feature for event handling
-            getFeatureId: function(feature) {
-                // Use a combination of properties to create unique ID
-                // or use index if available
-                const p = feature.properties;
-                return `${p.d || 0}_${p.s || 0}_${p.n || ''}_${p.sd || ''}`;
-            },
-
-            pane: 'dataPane'
-        });
-
-        // Add click handler
-        vectorGrid.on('click', function(e) {
-            if (!e.layer || !e.layer.properties) return;
-
-            const properties = e.layer.properties;
-            const color = self.getStreetSweepingColor(properties);
-            const content = self.createCompactStreetPopup('streetSweeping', properties, color);
-
-            L.popup({ className: 'street-popup', closeButton: true })
-                .setLatLng(e.latlng)
-                .setContent(content)
-                .openOn(self.map);
-        });
-
-        // Add hover effects (only at high zoom where they're visible)
-        vectorGrid.on('mouseover', function(e) {
-            if (self.map.getZoom() >= 15 && e.layer) {
-                // Highlight the feature
-                vectorGrid.setFeatureStyle(e.layer.properties._featureId || 0, {
-                    color: self.getStreetSweepingColor(e.layer.properties),
-                    weight: 6,
-                    opacity: 1
-                });
-            }
-        });
-
-        vectorGrid.on('mouseout', function(e) {
-            if (e.layer) {
-                // Reset to default style
-                vectorGrid.resetFeatureStyle(e.layer.properties._featureId || 0);
-            }
-        });
-
-        // Update feature count
-        this.updateFeatureCount(layerName, data.features.length);
-
-        const elapsed = (performance.now() - startTime).toFixed(0);
-        console.log(`✓ VectorGrid layer created in ${elapsed}ms`);
-
-        // Store reference for style updates
-        this._vectorGridLayer = vectorGrid;
-
-        return vectorGrid;
-    }
-
-    /**
-     * Redraw VectorGrid layer (call after style function changes)
-     */
-    redrawVectorGrid() {
-        if (this._vectorGridLayer) {
-            this._vectorGridLayer.redraw();
-        }
     }
 
     /**
@@ -645,10 +413,6 @@ export class LayerManager {
      * @returns {CanvasStreetLayer} Custom canvas layer
      */
     createCanvasStreetLayer(data) {
-        console.log(`Creating CanvasStreetLayer for ${data.features.length} features...`);
-
-        const self = this;
-
         const layer = new CanvasStreetLayer({
             // Color function - uses smart view colors by default
             colorFn: (props) => this.getStreetSweepingColor(props),
@@ -694,109 +458,6 @@ export class LayerManager {
         if (this._canvasStreetLayer) {
             this._canvasStreetLayer.refreshColors();
         }
-    }
-
-    /**
-     * Offset line coordinates to show both sides of street as parallel lines
-     * Uses slim key: sd=side
-     * @param {Array} coords GeoJSON coordinate array [[lng, lat], ...]
-     * @param {Object} feature GeoJSON feature (slim format)
-     * @returns {Array} GeoJSON coordinate array [[lng, lat], ...]
-     */
-    offsetLineForSide(coords, feature) {
-        // Guard: return early if coords is null/undefined or too short
-        if (!coords || coords.length < 2) {
-            return coords;
-        }
-
-        const side = feature.properties.sd; // 'L' or 'R' (slim key)
-        const offsetMeters = 3; // 3 meters offset from centerline
-
-        // If no side info, return as-is
-        if (!side) {
-            return coords;
-        }
-
-        // Convert to LatLng for calculations
-        const latLngs = coords.map(coord => L.latLng(coord[1], coord[0]));
-
-        // Offset each point perpendicular to its direction
-        const offsetCoords = [];
-
-        for (let i = 0; i < latLngs.length; i++) {
-            const current = latLngs[i];
-
-            // Calculate perpendicular offset direction
-            let bearing;
-            if (i === 0) {
-                // First point: use direction to next point
-                bearing = this.calculateBearing(current, latLngs[i + 1]);
-            } else if (i === latLngs.length - 1) {
-                // Last point: use direction from previous point
-                bearing = this.calculateBearing(latLngs[i - 1], current);
-            } else {
-                // Middle point: average of directions
-                const bearing1 = this.calculateBearing(latLngs[i - 1], current);
-                const bearing2 = this.calculateBearing(current, latLngs[i + 1]);
-                bearing = (bearing1 + bearing2) / 2;
-            }
-
-            // Perpendicular bearing (90 degrees right for 'R', left for 'L')
-            const perpBearing = bearing + (side === 'R' ? 90 : -90);
-
-            // Calculate offset point
-            const offsetPoint = this.destinationPoint(current, offsetMeters, perpBearing);
-
-            // Convert back to GeoJSON format [lng, lat]
-            offsetCoords.push([offsetPoint.lng, offsetPoint.lat]);
-        }
-
-        return offsetCoords;
-    }
-
-    /**
-     * Calculate bearing between two points (in degrees)
-     * @param {L.LatLng} from Starting point
-     * @param {L.LatLng} to Ending point
-     * @returns {number} Bearing in degrees
-     */
-    calculateBearing(from, to) {
-        const lat1 = from.lat * Math.PI / 180;
-        const lat2 = to.lat * Math.PI / 180;
-        const dLng = (to.lng - from.lng) * Math.PI / 180;
-
-        const y = Math.sin(dLng) * Math.cos(lat2);
-        const x = Math.cos(lat1) * Math.sin(lat2) -
-                  Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
-
-        const bearing = Math.atan2(y, x) * 180 / Math.PI;
-        return (bearing + 360) % 360;
-    }
-
-    /**
-     * Calculate destination point given distance and bearing
-     * @param {L.LatLng} point Starting point
-     * @param {number} distanceMeters Distance in meters
-     * @param {number} bearing Bearing in degrees
-     * @returns {L.LatLng} Destination point
-     */
-    destinationPoint(point, distanceMeters, bearing) {
-        const earthRadius = 6371000; // meters
-        const lat1 = point.lat * Math.PI / 180;
-        const lng1 = point.lng * Math.PI / 180;
-        const bearingRad = bearing * Math.PI / 180;
-
-        const lat2 = Math.asin(
-            Math.sin(lat1) * Math.cos(distanceMeters / earthRadius) +
-            Math.cos(lat1) * Math.sin(distanceMeters / earthRadius) * Math.cos(bearingRad)
-        );
-
-        const lng2 = lng1 + Math.atan2(
-            Math.sin(bearingRad) * Math.sin(distanceMeters / earthRadius) * Math.cos(lat1),
-            Math.cos(distanceMeters / earthRadius) - Math.sin(lat1) * Math.sin(lat2)
-        );
-
-        return L.latLng(lat2 * 180 / Math.PI, lng2 * 180 / Math.PI);
     }
 
     /**
@@ -1036,17 +697,12 @@ export class LayerManager {
 
     /** Handle zone click - show popup (but prioritize street segments) */
     _onZoneClick(e) {
-        console.log('=== Zone click ===');
-        console.log('  latlng:', e.latlng);
-        console.log('  _canvasStreetLayer:', !!this._canvasStreetLayer);
-
         const layer = e.target;
 
         // ALWAYS check for street segments first, even if zone is filtered
         // This ensures streets are clickable even when zones are hidden
         if (this._canvasStreetLayer) {
             const segment = this._canvasStreetLayer._hitTestLatLng(e.latlng);
-            console.log('  street segment found:', !!segment);
             if (segment) {
                 // Show street popup instead of zone popup
                 const content = this.createCompactStreetPopup('streetSweeping', segment.props, segment.color);
@@ -1059,10 +715,7 @@ export class LayerManager {
         }
 
         // No street segment found - check if zone is filtered before showing zone popup
-        if (layer._isFiltered) {
-            console.log('  layer is filtered, no street found, ignoring');
-            return;
-        }
+        if (layer._isFiltered) return;
 
         // Show zone popup
         const feature = layer.feature;
@@ -1335,8 +988,6 @@ export class LayerManager {
      * @param {Object} filters Filter criteria
      */
     applyFilters(layerName, filters) {
-        console.log(`Applying filters to ${layerName}:`, filters);
-
         this.activeFilters.set(layerName, filters);
 
         const layerGroup = this.layerGroups.get(layerName);
@@ -1344,27 +995,12 @@ export class LayerManager {
 
         // CanvasStreetLayer: use setFilter method
         if (this._canvasStreetLayer && layerGroup === this._canvasStreetLayer) {
-            const self = this;
             if (!filters || Object.keys(filters).length === 0) {
                 this._canvasStreetLayer.clearFilter();
             } else {
                 this._canvasStreetLayer.setFilter((props) => this.matchesFilters(props, filters));
             }
             this.updateFeatureCount(layerName, this._canvasStreetLayer.getVisibleCount());
-            return;
-        }
-
-        // VectorGrid: just redraw - the style function checks filters
-        if (layerGroup.redraw && !layerGroup.eachLayer) {
-            this.redrawVectorGrid();
-            // Count visible features from source data
-            const data = this.layers.get(layerName);
-            if (data && data.features) {
-                const visibleCount = data.features.filter(f =>
-                    this.matchesFilters(f.properties, filters)
-                ).length;
-                this.updateFeatureCount(layerName, visibleCount);
-            }
             return;
         }
 
@@ -1482,16 +1118,6 @@ export class LayerManager {
         if (this._canvasStreetLayer && layerGroup === this._canvasStreetLayer) {
             this._canvasStreetLayer.clearFilter();
             this.updateFeatureCount(layerName, this._canvasStreetLayer.getTotalCount());
-            return;
-        }
-
-        // VectorGrid: just redraw - no filters means all visible
-        if (layerGroup.redraw && !layerGroup.eachLayer) {
-            this.redrawVectorGrid();
-            const data = this.layers.get(layerName);
-            if (data && data.features) {
-                this.updateFeatureCount(layerName, data.features.length);
-            }
             return;
         }
 

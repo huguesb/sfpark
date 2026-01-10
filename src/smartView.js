@@ -902,23 +902,11 @@ export class SmartViewController {
         const canvasLayer = this.layerManager.getCanvasStreetLayer();
         if (canvasLayer && layer === canvasLayer) {
             // CanvasStreetLayer: update color function and refresh
-            const self = this;
             canvasLayer.setColorFunction((props) => {
                 return this.currentMode === 'simple'
                     ? this.getSmartSweepingColor(props)
                     : this.layerManager.getStreetSweepingColor(props);
             });
-            const elapsed = (performance.now() - startTime).toFixed(1);
-            console.log(`Street sweeping colors refreshed via CanvasStreetLayer in ${elapsed}ms`);
-            return;
-        }
-
-        // Check if this is a VectorGrid layer (has redraw method but not eachLayer)
-        if (layer.redraw && !layer.eachLayer) {
-            // VectorGrid: just redraw - the style function will be re-evaluated
-            this.layerManager.redrawVectorGrid();
-            const elapsed = (performance.now() - startTime).toFixed(1);
-            console.log(`Street sweeping colors refreshed via VectorGrid.redraw() in ${elapsed}ms`);
             return;
         }
 
