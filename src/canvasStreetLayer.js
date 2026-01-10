@@ -246,11 +246,11 @@ export class CanvasStreetLayer extends L.Layer {
         this._canvas.style.top = '0';
         this._canvas.style.left = '0';
         this._canvas.style.pointerEvents = 'auto';
+        // z-index between overlayPane (400) and markerPane (600), below popupPane (700)
+        this._canvas.style.zIndex = '450';
 
-        // Insert as first child of map container so it's UNDER the panes
-        // (panes contain popups, markers, etc. which should be on top)
-        const container = map.getContainer();
-        container.insertBefore(this._canvas, container.firstChild);
+        // Add to mapPane so we're in the same stacking context as other panes
+        map.getPane('mapPane').appendChild(this._canvas);
 
         // Set initial size
         this._resize();
