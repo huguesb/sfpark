@@ -78,7 +78,7 @@ body {
 /* Search Container */
 #search-container {
     position: absolute;
-    top: 16px;
+    bottom: 80px;  /* Moved to bottom, above zoom controls */
     left: 50%;
     transform: translateX(-50%);
     z-index: 1000;
