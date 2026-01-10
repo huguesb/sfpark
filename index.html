@@ -33,98 +33,9 @@
         <div id="search-results" class="search-results hidden"></div>
     </div>
 
-    <!-- Layer controls -->
-    <div id="layer-controls" class="control-panel">
-        <div class="panel-header">
-            <h3>Layers</h3>
-            <button id="panel-toggle" class="panel-toggle" aria-label="Toggle panel">▼</button>
-        </div>
-
-        <div class="panel-content">
-            <!-- Layer toggles -->
-            <div class="layer-section">
-                <div class="layer-toggle">
-                    <label>
-                        <input type="checkbox" data-layer="streetSweeping" id="layer-sweeping">
-                        <span>Street Cleaning</span>
-                        <span class="feature-count" data-count="streetSweeping"></span>
-                    </label>
-                    <button class="day-filter-btn" id="sweeping-filter-btn" disabled title="Filter by day">
-                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                            <path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                        </svg>
-                    </button>
-                    <div class="day-filter-dropdown" id="sweeping-filter-dropdown">
-                        <div class="day-filter-header">Filter Days:</div>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Monday" class="filter-sweeping-day" checked>
-                            <span>Monday</span>
-                        </label>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Tuesday" class="filter-sweeping-day" checked>
-                            <span>Tuesday</span>
-                        </label>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Wednesday" class="filter-sweeping-day" checked>
-                            <span>Wednesday</span>
-                        </label>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Thursday" class="filter-sweeping-day" checked>
-                            <span>Thursday</span>
-                        </label>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Friday" class="filter-sweeping-day" checked>
-                            <span>Friday</span>
-                        </label>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Saturday" class="filter-sweeping-day" checked>
-                            <span>Saturday</span>
-                        </label>
-                        <label class="day-filter-item">
-                            <input type="checkbox" value="Sunday" class="filter-sweeping-day" checked>
-                            <span>Sunday</span>
-                        </label>
-                        <div class="day-filter-actions">
-                            <button class="day-filter-action" id="select-all-days">All</button>
-                            <button class="day-filter-action" id="clear-all-days">None</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="layer-toggle">
-                    <label>
-                        <input type="checkbox" data-layer="parkingMeters" id="layer-meters">
-                        <span>Parking Meters</span>
-                        <span class="feature-count" data-count="parkingMeters"></span>
-                    </label>
-                </div>
-
-                <div class="layer-toggle">
-                    <label>
-                        <input type="checkbox" data-layer="blueZones" id="layer-blue">
-                        <span>Accessible Parking</span>
-                        <span class="feature-count" data-count="blueZones"></span>
-                    </label>
-                </div>
-            </div>
-
-            <!-- Filters (will be populated dynamically) -->
-            <div id="filters-container" class="filters-section">
-                <!-- Filters will be added here by JavaScript -->
-            </div>
-
-            <!-- Data status -->
-            <div class="data-status">
-                <div id="stale-data-warning" class="stale-warning hidden">
-                    ⚠️ Using cached data (network unavailable)
-                </div>
-                <div class="update-info">
-                    <small>Last updated: <span id="last-update">--</span></small>
-                    <button id="refresh-data" class="btn-link">Refresh</button>
-                </div>
-            </div>
-        </div>
-    </div>
+    <!-- Old layer controls panel - now integrated into smart controls -->
+    <!-- Keeping empty div for legacy compatibility -->
+    <div id="layer-controls" class="control-panel" style="display: none;"></div>
 
     <!-- Recenter button (for GPS) -->
     <button id="recenter-btn" class="recenter-btn hidden" aria-label="Return to my location">
@@ -149,6 +60,6 @@
     <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 
     <!-- App modules -->
-    <script type="module" src="src/main.js?v=25"></script>
+    <script type="module" src="src/main.js?v=27"></script>
 </body>
 </html>

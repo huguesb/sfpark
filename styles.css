@@ -639,6 +639,8 @@ body {
     box-shadow: 0 2px 8px rgba(0,0,0,0.15);
     padding: 12px 20px;
     min-width: 300px;
+    max-height: calc(100vh - 20px);
+    overflow-y: auto;
 }
 
 .smart-controls-inner {
@@ -759,6 +761,74 @@ body {
     min-width: 100px;
 }
 
+/* Detailed Layers Section */
+.detailed-layers {
+    padding-top: 12px;
+    margin-top: 12px;
+    border-top: 1px solid var(--border-color);
+}
+
+.detailed-layers.hidden {
+    display: none;
+}
+
+.layers-header {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+}
+
+.detailed-layers .layer-toggle {
+    margin-bottom: 12px;
+    position: relative;
+}
+
+.detailed-layers .layer-toggle label {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    padding: 8px;
+    border-radius: 6px;
+    transition: background-color 0.2s;
+}
+
+.detailed-layers .layer-toggle label:hover {
+    background-color: var(--bg-gray);
+}
+
+.detailed-layers .layer-toggle input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+    margin-right: 12px;
+    cursor: pointer;
+}
+
+.detailed-layers .layer-toggle input[type="checkbox"]:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.detailed-layers .layer-toggle input[type="checkbox"]:disabled ~ span {
+    opacity: 0.5;
+    color: var(--text-secondary);
+}
+
+.detailed-layers .layer-toggle label:has(input:disabled) {
+    cursor: not-allowed;
+}
+
+.detailed-layers .layer-toggle label:has(input:disabled):hover {
+    background-color: transparent;
+}
+
+.detailed-layers .layer-toggle span {
+    flex: 1;
+    font-size: 15px;
+}
+
 /* Responsive adjustments */
 @media (max-width: 768px) {
     #search-container {
@@ -775,6 +845,7 @@ body {
         right: 5px;
         padding: 10px;
         min-width: 0;
+        max-height: calc(100vh - 75px);
     }
 
     .leaflet-top.leaflet-left {

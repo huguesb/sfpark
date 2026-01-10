@@ -12,6 +12,17 @@ export class LayerManager {
         this.layers = new Map(); // Stores loaded data
         this.layerGroups = new Map(); // Stores Leaflet layer groups
         this.activeFilters = new Map(); // Stores active filters per layer
+
+        // Create custom panes for layer ordering
+        // Zones should be below streets so street clicks work
+        if (!this.map.getPane('zonesPane')) {
+            const zonesPane = this.map.createPane('zonesPane');
+            zonesPane.style.zIndex = 400; // Below overlays (default 400)
+        }
+        if (!this.map.getPane('streetsPane')) {
+            const streetsPane = this.map.createPane('streetsPane');
+            streetsPane.style.zIndex = 450; // Above zones, below markers (default 600)
+        }
     }
 
     /**
@@ -207,8 +218,13 @@ export class LayerManager {
             console.log(`✓ Offset ${offsetCount} features (${(offsetCount/processedData.features.length*100).toFixed(1)}%)`);
         }
 
+        // Determine which pane to use based on layer type
+        // Zones use lower z-index pane, everything else uses higher z-index for clickability
+        const pane = layerName === 'parkingRegulations' ? 'zonesPane' : 'streetsPane';
+
         // Create GeoJSON layer with styling
         const geoJsonLayer = L.geoJSON(processedData, {
+            pane: pane,
             style: (feature) => this.getFeatureStyle(layerName, feature),
             pointToLayer: (feature, latlng) => {
                 return L.circleMarker(latlng, this.getPointStyle(layerName, feature));
@@ -535,12 +551,25 @@ export class LayerManager {
                 // Don't show popup or highlight for filtered-out zones
                 if (layer._isFiltered) return;
 
-                // Show popup on hover
+                // Calculate smart popup positioning
+                const point = this.map.latLngToContainerPoint(e.latlng);
+                const mapSize = this.map.getSize();
+
+                // Calculate available space above and below
+                const spaceAbove = point.y;
+                const spaceBelow = mapSize.y - point.y;
+
+                // Default to below, but use above if more room there
+                const offset = spaceAbove > spaceBelow ? [0, -10] : [0, 10];
+
+                // Show popup on hover with smart positioning
                 const content = this.createFeaturePopup(layerName, feature.properties);
                 hoverPopup = L.popup({
                     closeButton: false,
                     autoClose: false,
-                    closeOnClick: false
+                    closeOnClick: false,
+                    offset: offset,
+                    autoPan: false  // Don't auto-pan on hover
                 })
                     .setLatLng(e.latlng)
                     .setContent(content)

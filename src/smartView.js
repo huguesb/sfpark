@@ -58,6 +58,74 @@ export class SmartViewController {
                         <input type="time" id="predict-time" value="12:00" />
                     </div>
                 </div>
+
+                <!-- Layer toggles (only visible in detailed mode) -->
+                <div id="detailed-layers" class="detailed-layers hidden">
+                    <div class="layers-header">Layers</div>
+                    <div class="layer-toggle">
+                        <label>
+                            <input type="checkbox" data-layer="streetSweeping" id="layer-sweeping">
+                            <span>Street Cleaning</span>
+                            <span class="feature-count" data-count="streetSweeping"></span>
+                        </label>
+                        <button class="day-filter-btn" id="sweeping-filter-btn" disabled title="Filter by day">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                                <path d="M3 6l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                            </svg>
+                        </button>
+                        <div class="day-filter-dropdown" id="sweeping-filter-dropdown">
+                            <div class="day-filter-header">Filter Days:</div>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Monday" class="filter-sweeping-day" checked>
+                                <span>Monday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Tuesday" class="filter-sweeping-day" checked>
+                                <span>Tuesday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Wednesday" class="filter-sweeping-day" checked>
+                                <span>Wednesday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Thursday" class="filter-sweeping-day" checked>
+                                <span>Thursday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Friday" class="filter-sweeping-day" checked>
+                                <span>Friday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Saturday" class="filter-sweeping-day" checked>
+                                <span>Saturday</span>
+                            </label>
+                            <label class="day-filter-item">
+                                <input type="checkbox" value="Sunday" class="filter-sweeping-day" checked>
+                                <span>Sunday</span>
+                            </label>
+                            <div class="day-filter-actions">
+                                <button class="day-filter-action" id="select-all-days">All</button>
+                                <button class="day-filter-action" id="clear-all-days">None</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="layer-toggle">
+                        <label>
+                            <input type="checkbox" data-layer="parkingMeters" id="layer-meters">
+                            <span>Parking Meters</span>
+                            <span class="feature-count" data-count="parkingMeters"></span>
+                        </label>
+                    </div>
+
+                    <div class="layer-toggle">
+                        <label>
+                            <input type="checkbox" data-layer="blueZones" id="layer-blue">
+                            <span>Accessible Parking</span>
+                            <span class="feature-count" data-count="blueZones"></span>
+                        </label>
+                    </div>
+                </div>
             </div>
         `;
 
@@ -396,16 +464,16 @@ export class SmartViewController {
      */
     toggleView() {
         const button = document.getElementById('view-toggle');
-        const controlPanel = document.querySelector('.control-panel');
+        const detailedLayers = document.getElementById('detailed-layers');
 
         if (this.currentMode === 'simple') {
             // Switch to detailed
             this.currentMode = 'detailed';
             button.textContent = 'Switch to Simple View';
 
-            // Show control panel (layer checkboxes)
-            if (controlPanel) {
-                controlPanel.style.display = 'block';
+            // Show layer checkboxes
+            if (detailedLayers) {
+                detailedLayers.classList.remove('hidden');
             }
 
             // Apply zone filter (respects dropdown selection)
@@ -419,9 +487,9 @@ export class SmartViewController {
             this.currentMode = 'simple';
             button.textContent = 'Switch to Detailed View';
 
-            // Hide control panel (layer checkboxes)
-            if (controlPanel) {
-                controlPanel.style.display = 'none';
+            // Hide layer checkboxes
+            if (detailedLayers) {
+                detailedLayers.classList.add('hidden');
             }
 
             // Hide extra layers, show only street sweeping and RPP
@@ -508,11 +576,14 @@ export class SmartViewController {
         // Always start in simple mode (never persist view mode)
         this.currentMode = 'simple';
 
-        // Hide control panel (layer checkboxes) in simple mode
-        const controlPanel = document.querySelector('.control-panel');
-        if (controlPanel) {
-            controlPanel.style.display = 'none';
+        // Hide old separate control panel if it exists (legacy compatibility)
+        const oldControlPanel = document.querySelector('.control-panel');
+        if (oldControlPanel) {
+            oldControlPanel.style.display = 'none';
         }
+
+        // Detailed layers section is already hidden via .hidden class in simple mode
+        // (set in HTML template)
 
         // Load street sweeping layer (needed for smart colors)
         await this.layerManager.toggleLayer('streetSweeping', true);
