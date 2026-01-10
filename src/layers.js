@@ -12,6 +12,7 @@ export class LayerManager {
         this.layers = new Map(); // Stores loaded data
         this.layerGroups = new Map(); // Stores Leaflet layer groups
         this.activeFilters = new Map(); // Stores active filters per layer
+        this.viewportRefreshTimer = null; // Debounce timer for viewport updates
 
         // Create custom panes for layer ordering
         // Zones above streets for hover interaction, but use pointer-events for click-through
@@ -23,6 +24,63 @@ export class LayerManager {
         if (!this.map.getPane('streetsPane')) {
             const streetsPane = this.map.createPane('streetsPane');
             streetsPane.style.zIndex = 400; // Below zones but still interactive
+        }
+
+        // Add map event listeners to refresh viewport-filtered layers
+        this.map.on('moveend zoomend', () => {
+            this.scheduleViewportRefresh();
+        });
+    }
+
+    /**
+     * Schedule a viewport refresh with debouncing
+     * Prevents too many refreshes during rapid panning/zooming
+     */
+    scheduleViewportRefresh() {
+        // Clear existing timer
+        if (this.viewportRefreshTimer) {
+            clearTimeout(this.viewportRefreshTimer);
+        }
+
+        // Schedule refresh after 500ms of no movement
+        this.viewportRefreshTimer = setTimeout(() => {
+            this.refreshViewportFilteredLayers();
+        }, 500);
+    }
+
+    /**
+     * Refresh layers that use viewport filtering
+     * Called when map viewport changes
+     */
+    refreshViewportFilteredLayers() {
+        // Prevent concurrent refreshes
+        if (this._isRefreshing) return;
+
+        // Only refresh streetSweeping layer if it's visible and uses viewport filtering
+        const streetSweepingLayer = this.layerGroups.get('streetSweeping');
+        if (!streetSweepingLayer) return;
+
+        const data = this.layers.get('streetSweeping');
+        if (!data || !data.features || data.features.length <= 10000) return;
+
+        this._isRefreshing = true;
+
+        try {
+            console.log('Refreshing street sweeping layer for new viewport...');
+
+            // Remove old layer safely
+            if (this.map.hasLayer(streetSweepingLayer)) {
+                this.map.removeLayer(streetSweepingLayer);
+            }
+
+            // Create new layer with updated viewport
+            const newLayer = this.createLayerGroup('streetSweeping', data);
+            this.layerGroups.set('streetSweeping', newLayer);
+            this.map.addLayer(newLayer);
+        } catch (error) {
+            console.error('Error refreshing viewport layers:', error);
+        } finally {
+            this._isRefreshing = false;
         }
     }
 
@@ -625,8 +683,11 @@ export class LayerManager {
                         // Check if this feature is close to the clicked point
                         const bounds = streetFeature.getBounds?.();
                         if (bounds && bounds.contains(e.latlng)) {
-                            // Show street popup instead of zone
-                            const content = this.createFeaturePopup(streetLayerName, streetFeature.feature.properties);
+                            // Ensure feature and properties exist before showing popup
+                            const props = streetFeature.feature?.properties;
+                            if (!props) return;
+
+                            const content = this.createFeaturePopup(streetLayerName, props);
                             L.popup()
                                 .setLatLng(e.latlng)
                                 .setContent(content)

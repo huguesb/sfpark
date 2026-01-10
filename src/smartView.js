@@ -29,9 +29,17 @@ export class SmartViewController {
             <div class="smart-controls-inner">
                 <div class="control-row">
                     <label for="rpp-zone-select">Permit Zone(s):</label>
-                    <select id="rpp-zone-select">
-                        ${this.generateZoneOptions()}
-                    </select>
+                    <div class="custom-select-wrapper">
+                        <button type="button" id="rpp-zone-select" class="custom-select-button">
+                            <span id="rpp-zone-display">Show all</span>
+                            <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
+                                <path d="M2 4l4 4 4-4z"/>
+                            </svg>
+                        </button>
+                        <div id="rpp-zone-dropdown" class="custom-select-dropdown hidden">
+                            ${this.generateZoneOptionsCustom()}
+                        </div>
+                    </div>
                 </div>
                 <div class="control-row">
                     <button id="view-toggle" class="view-toggle-btn">
@@ -134,24 +142,38 @@ export class SmartViewController {
 
         // Restore saved zone selection from localStorage, or default to "Show all"
         const savedZone = localStorage.getItem('sfpark-selected-zone');
-        const zoneSelect = document.getElementById('rpp-zone-select');
+        this.selectedZone = savedZone || null;
 
+        // Update display with saved selection
         if (savedZone !== null) {
-            zoneSelect.value = savedZone;
-            this.selectedZone = savedZone || null;
-        } else {
-            // Default to "Show all" (empty string) instead of "None"
-            zoneSelect.value = '';
-            this.selectedZone = null;
+            this.updateZoneDisplay(savedZone);
         }
 
-        // Style the selected zone option with its color
-        this.updateZoneSelectColor(zoneSelect);
+        // Set up custom dropdown
+        const zoneButton = document.getElementById('rpp-zone-select');
+        const zoneDropdown = document.getElementById('rpp-zone-dropdown');
 
-        // Event listeners
-        zoneSelect.addEventListener('change', (e) => {
-            this.setPermitZone(e.target.value);
-            this.updateZoneSelectColor(zoneSelect);
+        zoneButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            zoneDropdown.classList.toggle('hidden');
+        });
+
+        // Close dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!zoneDropdown.contains(e.target) && e.target !== zoneButton) {
+                zoneDropdown.classList.add('hidden');
+            }
+        });
+
+        // Handle zone option clicks
+        zoneDropdown.addEventListener('click', (e) => {
+            const option = e.target.closest('.custom-select-option');
+            if (option) {
+                const value = option.dataset.value;
+                this.setPermitZone(value);
+                this.updateZoneDisplay(value);
+                zoneDropdown.classList.add('hidden');
+            }
         });
 
         document.getElementById('view-toggle').addEventListener('click', () => {
@@ -226,31 +248,55 @@ export class SmartViewController {
      * Start interval to update current time display
      */
     startTimeUpdateInterval() {
+        // Track last refresh state to avoid unnecessary re-renders
+        this._lastRefreshDay = new Date().getDay();
+        this._lastRefreshHour = new Date().getHours();
+
         // Update every minute
         setInterval(() => {
             this.updateCurrentTimeDisplay();
-            // If showing current time, refresh colors every minute
+
+            // Only refresh colors if using current time in simple mode
             if (this.predictedDay === null && this.currentMode === 'simple') {
-                this.refreshStreetSweeping();
+                const now = new Date();
+                const currentDay = now.getDay();
+                const currentHour = now.getHours();
+
+                // Only refresh if day or hour changed (when colors might actually differ)
+                if (currentDay !== this._lastRefreshDay || currentHour !== this._lastRefreshHour) {
+                    this._lastRefreshDay = currentDay;
+                    this._lastRefreshHour = currentHour;
+                    this.refreshStreetSweeping();
+                }
             }
         }, 60000);
     }
 
     /**
-     * Update zone select element color based on selected zone
-     * @param {HTMLSelectElement} selectElement The zone select dropdown
+     * Update zone display button with selected value
+     * @param {string} value Selected zone value
      */
-    updateZoneSelectColor(selectElement) {
-        const selectedValue = selectElement.value;
+    updateZoneDisplay(value) {
+        const displaySpan = document.getElementById('rpp-zone-display');
+        if (!displaySpan) return;
 
-        if (selectedValue && selectedValue !== 'none' && selectedValue !== '') {
-            const color = this.layerManager.getZoneColorByName(selectedValue);
-            selectElement.style.color = color;
-            selectElement.style.fontWeight = '600';
+        let displayText, displayColor;
+
+        if (value === 'none') {
+            displayText = 'None';
+            displayColor = '';
+        } else if (!value || value === '') {
+            displayText = 'Show all';
+            displayColor = '';
         } else {
-            selectElement.style.color = '';
-            selectElement.style.fontWeight = '';
+            const color = this.layerManager.getZoneColorByName(value);
+            displayText = `■ Zone ${value}`;
+            displayColor = color;
         }
+
+        displaySpan.textContent = displayText;
+        displaySpan.style.color = displayColor;
+        displaySpan.style.fontWeight = displayColor ? '600' : '';
     }
 
     /**
@@ -270,6 +316,27 @@ export class SmartViewController {
             const color = this.layerManager.getZoneColorByName(z);
             // Use inline style for better browser support
             return `<option value="${z}" style="color: ${color}; font-weight: 600;" data-color="${color}">■ Zone ${z}</option>`;
+        }).join('');
+
+        return html;
+    }
+
+    /**
+     * Generate custom dropdown options for RPP zones with full color support
+     */
+    generateZoneOptionsCustom() {
+        const zones = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+                       'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+                       'AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'HV'];
+
+        let html = '<div class="custom-select-option" data-value="">Show all</div>';
+        html += '<div class="custom-select-option" data-value="none">None</div>';
+
+        html += zones.map(z => {
+            const color = this.layerManager.getZoneColorByName(z);
+            return `<div class="custom-select-option" data-value="${z}">
+                        <span style="color: ${color}; font-weight: 600;">■</span> Zone ${z}
+                    </div>`;
         }).join('');
 
         return html;
@@ -375,6 +442,9 @@ export class SmartViewController {
             let hour = parseInt(match[1]);
             const meridiem = match[2].toUpperCase();
 
+            // Validate hour is in valid 12-hour range
+            if (hour < 1 || hour > 12) return null;
+
             if (meridiem === 'PM' && hour !== 12) hour += 12;
             if (meridiem === 'AM' && hour === 12) hour = 0;
 
@@ -384,7 +454,14 @@ export class SmartViewController {
         // Handle "0930" or "930" format
         if (timeStr.match(/^\d{3,4}$/)) {
             const num = parseInt(timeStr);
-            return num < 100 ? num * 100 : num;  // Convert "9" to "900"
+            const time = num < 100 ? num * 100 : num;
+
+            // Validate time is in valid range (0000-2359, with minutes 0-59)
+            const hours = Math.floor(time / 100);
+            const minutes = time % 100;
+            if (hours > 23 || minutes > 59) return null;
+
+            return time;
         }
 
         return null;

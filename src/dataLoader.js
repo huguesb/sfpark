@@ -612,34 +612,45 @@ export class DataLoader {
         ];
 
         const promises = layers.map(({ name, fetch }) =>
-            fetch().then(data => {
-                console.log(`✓ ${name} prefetched`);
+            fetch()
+                .then(data => {
+                    console.log(`✓ ${name} prefetched`);
 
-                // Check if data has valid features
-                let hasValidData = true;
-                if (data && data.features) {
-                    const validFeatures = data.features.filter(f => f.geometry && f.geometry.type);
-                    hasValidData = validFeatures.length > 0;
+                    // Check if data has valid features
+                    let hasValidData = true;
+                    if (data && data.features) {
+                        const validFeatures = data.features.filter(f => f.geometry && f.geometry.type);
+                        hasValidData = validFeatures.length > 0;
 
-                    if (!hasValidData) {
-                        console.warn(`⚠ ${name} has no valid geographic data (${data.features.length} features, 0 valid)`);
+                        if (!hasValidData) {
+                            console.warn(`⚠ ${name} has no valid geographic data (${data.features.length} features, 0 valid)`);
+                        }
                     }
-                }
 
-                if (onLayerReady) {
-                    onLayerReady(name, hasValidData);
-                }
+                    if (onLayerReady) {
+                        onLayerReady(name, hasValidData);
+                    }
 
-                return { name, hasValidData };
-            })
+                    return { name, hasValidData };
+                })
+                .catch(error => {
+                    // Handle individual layer fetch failures gracefully
+                    console.error(`✗ ${name} prefetch failed:`, error.message);
+                    if (onLayerReady) {
+                        onLayerReady(name, false);
+                    }
+                    return { name, hasValidData: false, error: true };
+                })
         );
 
         // Don't wait for completion - let them load in background
-        Promise.all(promises)
-            .then(results => {
-                const validLayers = results.filter(r => r.hasValidData).length;
-                console.log(`✓ All data layers prefetched (${validLayers}/${results.length} have valid data)`);
-            })
-            .catch(error => console.warn('Some prefetch requests failed:', error));
+        Promise.all(promises).then(results => {
+            const validLayers = results.filter(r => r.hasValidData).length;
+            const failedLayers = results.filter(r => r.error).length;
+            if (failedLayers > 0) {
+                console.warn(`⚠ ${failedLayers} layer(s) failed to load`);
+            }
+            console.log(`✓ Data prefetch complete (${validLayers}/${results.length} layers ready)`);
+        });
     }
 }
