@@ -872,7 +872,7 @@ export class LayerManager {
      */
     createCompactStreetPopup(layerName, props, color) {
         if (layerName === 'streetSweeping') {
-            const streetName = props.street_name || props.streetname || 'Unknown';
+            const streetName = props.street_name || props.streetname || 'Street Cleaning';
             const day = props.weekday || '';
             const fromHour = props.fromhour || '';
             const toHour = props.tohour || '';
