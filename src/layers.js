@@ -15,14 +15,17 @@ export class LayerManager {
         this.viewportRefreshTimer = null; // Debounce timer for viewport updates
 
         // Create custom panes for layer ordering
-        // Streets on top for direct click interaction (lines don't block zone hover in gaps)
+        // Streets render on top, but pane has pointer-events:none so hover falls through to zones
+        // Individual street paths have pointer-events:stroke to capture clicks on the line itself
         if (!this.map.getPane('zonesPane')) {
             const zonesPane = this.map.createPane('zonesPane');
-            zonesPane.style.zIndex = 400; // Below streets
+            zonesPane.style.zIndex = 400; // Below streets for rendering
+            // Zones receive all events normally (hover popups)
         }
         if (!this.map.getPane('streetsPane')) {
             const streetsPane = this.map.createPane('streetsPane');
-            streetsPane.style.zIndex = 450; // Above zones for clicks
+            streetsPane.style.zIndex = 450; // Above zones for rendering
+            streetsPane.style.pointerEvents = 'none'; // Let events fall through to zones
         }
 
         // Add map event listeners to refresh viewport-filtered layers

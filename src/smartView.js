@@ -608,29 +608,28 @@ export class SmartViewController {
     /**
      * Show only simple layers (street sweeping + RPP)
      */
-    showSimpleLayers() {
+    async showSimpleLayers() {
         // Hide parking meters and blue zones
-        const metersCheckbox = document.querySelector('[data-layer="parkingMeters"]');
-        const blueCheckbox = document.querySelector('[data-layer="blueZones"]');
-
-        if (metersCheckbox?.checked) {
-            metersCheckbox.click();  // Uncheck
+        if (this.layerManager.isLayerVisible('parkingMeters')) {
+            await this.layerManager.toggleLayer('parkingMeters', false);
+            this.syncCheckbox('parkingMeters', false);
         }
-        if (blueCheckbox?.checked) {
-            blueCheckbox.click();  // Uncheck
+        if (this.layerManager.isLayerVisible('blueZones')) {
+            await this.layerManager.toggleLayer('blueZones', false);
+            this.syncCheckbox('blueZones', false);
         }
 
         // Ensure street sweeping is shown
-        const sweepingCheckbox = document.querySelector('[data-layer="streetSweeping"]');
-        if (sweepingCheckbox && !sweepingCheckbox.checked) {
-            sweepingCheckbox.click();  // Check
+        if (!this.layerManager.isLayerVisible('streetSweeping')) {
+            await this.layerManager.toggleLayer('streetSweeping', true);
         }
+        this.syncCheckbox('streetSweeping', true);
 
         // Ensure RPP is shown
-        const rppCheckbox = document.querySelector('[data-layer="parkingRegulations"]');
-        if (rppCheckbox && !rppCheckbox.checked) {
-            rppCheckbox.click();  // Check
+        if (!this.layerManager.isLayerVisible('parkingRegulations')) {
+            await this.layerManager.toggleLayer('parkingRegulations', true);
         }
+        this.syncCheckbox('parkingRegulations', true);
     }
 
     /**
@@ -687,9 +686,11 @@ export class SmartViewController {
 
         // Load street sweeping layer (needed for smart colors)
         await this.layerManager.toggleLayer('streetSweeping', true);
+        this.syncCheckbox('streetSweeping', true);
 
         // Load RPP layer
         await this.layerManager.toggleLayer('parkingRegulations', true);
+        this.syncCheckbox('parkingRegulations', true);
 
         // Apply any zone filter that was set before layer loaded
         if (this.selectedZone) {
@@ -697,5 +698,19 @@ export class SmartViewController {
         }
 
         console.log('✓ Smart view initialized');
+    }
+
+    /**
+     * Sync checkbox state with layer visibility
+     * @param {string} layerName Layer name
+     * @param {boolean} isVisible Whether layer should be visible
+     */
+    syncCheckbox(layerName, isVisible) {
+        const checkbox = document.querySelector(`[data-layer="${layerName}"]`);
+        if (checkbox && checkbox.checked !== isVisible) {
+            checkbox.checked = isVisible;
+            // Dispatch change event to update related UI (like filter button state)
+            checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+        }
     }
 }

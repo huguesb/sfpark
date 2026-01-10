@@ -43,6 +43,12 @@ body {
     right: 16px;
 }
 
+/* Street paths need pointer-events enabled even though pane has pointer-events:none */
+/* This allows streets to capture click/hover while zones below capture events in gaps */
+.leaflet-streetsPane-pane path {
+    pointer-events: stroke;
+}
+
 /* Loading Overlay */
 .loading-overlay {
     position: fixed;

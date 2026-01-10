@@ -67,6 +67,11 @@ async function init() {
         );
         console.log('Smart view controller initialized');
 
+        // Re-initialize layer toggles now that SmartViewController has created the checkboxes
+        app.uiController.initializeLayerToggles();
+        app.uiController.initializeDayFilterDropdown();
+        console.log('Layer toggles reinitialized');
+
         // Start prefetching data in background (non-blocking)
         // Pass callback to enable checkboxes as data loads
         app.dataLoader.prefetchAllLayers((layerName, hasValidData) => {
