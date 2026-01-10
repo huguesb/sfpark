@@ -70,14 +70,25 @@ func main() {
 	slimLayers := make(map[string]interface{})
 	geojsonLayers := make(map[string]interface{})
 
-	// Process street sweeping
+	// Process street sweeping (day-bucketed format for fast client-side processing)
 	if results.StreetSweeping != nil {
-		slim, err := process.ProcessStreetSweepingSlim(results.StreetSweeping)
+		byDay, err := process.ProcessStreetSweepingByDay(results.StreetSweeping)
 		if err != nil {
 			log.Printf("Warning: Failed to process street sweeping: %v", err)
 		} else {
-			slimLayers["sw"] = slim.Features
-			log.Printf("  streetSweeping: %d features", len(slim.Features))
+			slimLayers["sw"] = byDay
+			// Count total features across all buckets
+			totalFeatures := 0
+			for day, features := range byDay {
+				if day != "n" { // Skip "no day" bucket in day breakdown
+					log.Printf("    Day %s: %d features", day, len(features))
+				}
+				totalFeatures += len(features)
+			}
+			if noDay := byDay["n"]; len(noDay) > 0 {
+				log.Printf("    No day: %d features", len(noDay))
+			}
+			log.Printf("  streetSweeping: %d total features (bucketed by day)", totalFeatures)
 		}
 
 		geojson, err := process.ProcessStreetSweeping(results.StreetSweeping)

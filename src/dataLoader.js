@@ -482,12 +482,73 @@ export class DataLoader {
         let layerData = layers[slimKey] || layers[layerName];
         if (!layerData) return null;
 
+        // Handle street sweeping day-bucketed format
+        // New format: { "0": [...], "1": [...], ..., "6": [...], "n": [...] }
+        // where keys are day indices and "n" is for features with no day
+        if (layerName === 'streetSweeping' && !Array.isArray(layerData) && typeof layerData === 'object') {
+            return this.convertDayBucketedToGeoJSON(layerData);
+        }
+
         // If slim format (array of features), convert to GeoJSON-like structure
         if (Array.isArray(layerData)) {
             return this.convertSlimToGeoJSON(layerName, layerData);
         }
 
         return layerData;
+    }
+
+    /**
+     * Convert day-bucketed street sweeping format to GeoJSON
+     * Stores the day buckets for efficient color calculation
+     * @param {Object} bucketedData Object with day keys ("0"-"6", "n")
+     * @returns {Object} GeoJSON-like FeatureCollection with _dayBuckets metadata
+     */
+    convertDayBucketedToGeoJSON(bucketedData) {
+        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const allFeatures = [];
+        const dayBuckets = {}; // Store feature index ranges per day
+
+        // Process each day bucket
+        for (const [dayKey, features] of Object.entries(bucketedData)) {
+            if (!features || !Array.isArray(features)) continue;
+
+            const startIndex = allFeatures.length;
+
+            for (const f of features) {
+                const props = {};
+
+                // Keep pre-parsed integers for fast color calculation
+                if (f.d !== undefined) props.dayIndex = f.d;
+                if (f.s !== undefined) props.startMin = f.s;
+                if (f.e !== undefined) props.endMin = f.e;
+                if (f.n) props.streetName = f.n;
+                if (f.sd) props.side = f.sd;
+
+                // Derive human-readable values for popups
+                if (f.d !== undefined) props.weekday = dayNames[f.d];
+                if (f.s !== undefined) props.fromhour = this.formatHour(f.s);
+                if (f.e !== undefined) props.tohour = this.formatHour(f.e);
+
+                allFeatures.push({
+                    type: 'Feature',
+                    geometry: { type: 'LineString', coordinates: f.c },
+                    properties: props
+                });
+            }
+
+            const endIndex = allFeatures.length;
+            if (endIndex > startIndex) {
+                dayBuckets[dayKey] = { start: startIndex, end: endIndex };
+            }
+        }
+
+        console.log(`  Day buckets: ${Object.keys(dayBuckets).filter(k => k !== 'n').map(k => `${dayNames[k] || 'No day'}: ${dayBuckets[k].end - dayBuckets[k].start}`).join(', ')}`);
+
+        return {
+            type: 'FeatureCollection',
+            features: allFeatures,
+            _dayBuckets: dayBuckets // Metadata for smartView to use
+        };
     }
 
     /**

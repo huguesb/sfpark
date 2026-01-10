@@ -5,6 +5,71 @@
 
 import { metersToGeoJSON } from './utils.js';
 
+// ============================================================================
+// Pre-allocated style object pools (created once, reused forever)
+// This eliminates ~38,000 object allocations per style refresh
+// ============================================================================
+
+const SWEEPING_COLORS = ['#ff0000', '#ffa500', '#ffff00', '#00ff00', '#808080'];
+const ZOOM_WEIGHTS = [3, 4, 5, 6]; // For zoom buckets: <14, 14-15, 16-17, 18+
+
+// Build the style pool: { 'color_zoomBucket': styleObject }
+const SWEEPING_STYLE_POOL = {};
+for (const color of SWEEPING_COLORS) {
+    for (let zoomBucket = 0; zoomBucket < ZOOM_WEIGHTS.length; zoomBucket++) {
+        const key = `${color}_${zoomBucket}`;
+        SWEEPING_STYLE_POOL[key] = Object.freeze({
+            color,
+            weight: ZOOM_WEIGHTS[zoomBucket],
+            opacity: 0.85
+        });
+    }
+}
+
+// Blue zone style pool (by zoom bucket)
+const BLUE_ZONE_STYLE_POOL = {};
+const BLUE_WEIGHTS = [2, 3, 4, 5]; // For zoom buckets
+for (let zoomBucket = 0; zoomBucket < BLUE_WEIGHTS.length; zoomBucket++) {
+    BLUE_ZONE_STYLE_POOL[zoomBucket] = Object.freeze({
+        color: '#0066cc',
+        weight: BLUE_WEIGHTS[zoomBucket],
+        opacity: 0.85,
+        fillColor: '#0066cc',
+        fillOpacity: 0.3
+    });
+}
+
+// Default style (frozen to prevent accidental modification)
+const DEFAULT_STYLE = Object.freeze({
+    color: '#666',
+    weight: 2,
+    opacity: 0.6
+});
+
+/**
+ * Get zoom bucket for style lookups (0-3)
+ * @param {number} zoom Current map zoom level
+ * @returns {number} Bucket index
+ */
+function getZoomBucket(zoom) {
+    if (zoom >= 18) return 3;
+    if (zoom >= 16) return 2;
+    if (zoom >= 14) return 1;
+    return 0;
+}
+
+/**
+ * Get pooled street sweeping style by color and zoom bucket
+ * Used for bulk style assignment without per-feature calculation
+ * @param {string} color Color hex code (must be in SWEEPING_COLORS)
+ * @param {number} zoomBucket Zoom bucket (0-3)
+ * @returns {Object} Pooled style object
+ */
+function getPooledSweepingStyle(color, zoomBucket) {
+    const key = `${color}_${zoomBucket}`;
+    return SWEEPING_STYLE_POOL[key] || SWEEPING_STYLE_POOL[`#808080_${zoomBucket}`];
+}
+
 export class LayerManager {
     constructor(map, dataLoader) {
         this.map = map;
@@ -455,17 +520,30 @@ export class LayerManager {
     }
 
     /**
-     * Get style for a feature
+     * Get pooled street sweeping style by color (for bulk assignment)
+     * Use this instead of getFeatureStyle when you already know the color
+     * @param {string} color Color hex code (#ff0000, #ffa500, #ffff00, #00ff00, #808080)
+     * @returns {Object} Pooled style object (frozen)
+     */
+    getPooledSweepingStyle(color) {
+        const zoomBucket = getZoomBucket(this.map.getZoom());
+        return getPooledSweepingStyle(color, zoomBucket);
+    }
+
+    /**
+     * Get style for a feature (uses pooled style objects to avoid allocations)
      * @param {string} layerName Name of the layer
      * @param {Object} feature GeoJSON feature
-     * @returns {Object} Leaflet style options
+     * @returns {Object} Leaflet style options (frozen, do not modify!)
      */
     getFeatureStyle(layerName, feature) {
         const props = feature.properties;
+        const zoomBucket = getZoomBucket(this.map.getZoom());
 
         switch (layerName) {
             case 'parkingRegulations': {
-                // Use RPP zone color if available
+                // RPP zones need unique colors per zone, so we can't pool these
+                // But there are only ~30 zones, so this is fine
                 const color = this.getRPPZoneColor(props);
                 return {
                     color: color,
@@ -477,34 +555,18 @@ export class LayerManager {
             }
 
             case 'streetSweeping': {
-                // Thicker strokes at higher zoom for easier clicking
-                const zoom = this.map.getZoom();
-                const weight = zoom >= 18 ? 6 : zoom >= 16 ? 5 : zoom >= 14 ? 4 : 3;
-                return {
-                    color: this.getStreetSweepingColor(props),
-                    weight: weight,
-                    opacity: 0.85
-                };
+                // Use pooled style object (no allocation!)
+                const color = this.getStreetSweepingColor(props);
+                return getPooledSweepingStyle(color, zoomBucket);
             }
 
             case 'blueZones': {
-                const zoom = this.map.getZoom();
-                const weight = zoom >= 18 ? 5 : zoom >= 16 ? 4 : zoom >= 14 ? 3 : 2;
-                return {
-                    color: '#0066cc',
-                    weight: weight,
-                    opacity: 0.85,
-                    fillColor: '#0066cc',
-                    fillOpacity: 0.3
-                };
+                // Use pooled style object (no allocation!)
+                return BLUE_ZONE_STYLE_POOL[zoomBucket];
             }
 
             default:
-                return {
-                    color: '#666',
-                    weight: 2,
-                    opacity: 0.6
-                };
+                return DEFAULT_STYLE;
         }
     }
 

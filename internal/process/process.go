@@ -24,6 +24,10 @@ type ProcessedLayer struct {
 	Features []SlimFeature `json:"f"`
 }
 
+// StreetSweepingByDay groups features by day index for faster client-side processing
+// Keys are "0" through "6" (Sunday-Saturday) and "n" for features with no day
+type StreetSweepingByDay map[string][]SlimFeature
+
 // SlimFeature is a flattened feature with geometry and properties as siblings
 // No "type" fields, no "properties" wrapper - just the data we need
 type SlimFeature struct {
@@ -144,6 +148,87 @@ func ProcessStreetSweepingSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 		sf.C = reduceLineStringCoords(f.Geometry.Coordinates)
 
 		output.Features = append(output.Features, sf)
+	}
+
+	return output, nil
+}
+
+// ProcessStreetSweepingByDay transforms street sweeping data into day-bucketed format.
+// This enables fast client-side color calculation by allowing iteration over only
+// the relevant days (today/tomorrow) instead of all 38K features.
+//
+// Output structure:
+//
+//	{
+//	  "0": [...], // Sunday features
+//	  "1": [...], // Monday features
+//	  ...
+//	  "6": [...], // Saturday features
+//	  "n": [...]  // Features with no day info
+//	}
+func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, error) {
+	if input == nil {
+		return nil, fmt.Errorf("nil input")
+	}
+
+	// Initialize buckets for each day (0-6) plus "n" for no-day
+	output := make(StreetSweepingByDay)
+	for i := 0; i <= 6; i++ {
+		output[strconv.Itoa(i)] = make([]SlimFeature, 0)
+	}
+	output["n"] = make([]SlimFeature, 0)
+
+	for _, f := range input.Features {
+		sf := SlimFeature{
+			G: "L", // LineString
+		}
+
+		// Parse weekday to dayIndex
+		var dayKey string
+		if weekday, ok := f.Properties["weekday"].(string); ok {
+			if idx, found := parseDayIndex(weekday); found {
+				sf.D = &idx
+				dayKey = strconv.Itoa(idx)
+			}
+		}
+		if sf.D == nil {
+			if fullname, ok := f.Properties["fullname"].(string); ok {
+				if idx, found := parseDayIndex(fullname); found {
+					sf.D = &idx
+					dayKey = strconv.Itoa(idx)
+				}
+			}
+		}
+		if dayKey == "" {
+			dayKey = "n" // No day info
+		}
+
+		// Parse times
+		if fromHour := extractHour(f.Properties["fromhour"]); fromHour >= 0 {
+			mins := fromHour * 60
+			sf.S = &mins
+		}
+		if toHour := extractHour(f.Properties["tohour"]); toHour >= 0 {
+			mins := toHour * 60
+			sf.E = &mins
+		}
+
+		// Street name
+		if name, ok := f.Properties["corridor"].(string); ok && name != "" {
+			sf.N = name
+		} else if name, ok := f.Properties["street_name"].(string); ok && name != "" {
+			sf.N = name
+		}
+
+		// Side
+		if side, ok := f.Properties["cnnrightleft"].(string); ok {
+			sf.Sd = side
+		}
+
+		// Coordinates with reduced precision
+		sf.C = reduceLineStringCoords(f.Geometry.Coordinates)
+
+		output[dayKey] = append(output[dayKey], sf)
 	}
 
 	return output, nil

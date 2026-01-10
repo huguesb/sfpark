@@ -741,6 +741,7 @@ export class SmartViewController {
 
     /**
      * Refresh street sweeping layer to apply new colors
+     * Uses day buckets for efficient color assignment when available
      */
     refreshStreetSweeping() {
         const layer = this.layerManager.layerGroups.get('streetSweeping');
@@ -749,16 +750,85 @@ export class SmartViewController {
             return;
         }
 
+        const startTime = performance.now();
+
         // Cache current time values once for all features (perf optimization)
         this._cacheCurrentTime();
 
-        // Re-apply styles (will use smart or detailed colors based on mode)
-        layer.eachLayer((sublayer) => {
-            const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
-            sublayer.setStyle(style);
-        });
+        // Get day buckets metadata if available
+        const layerData = this.layerManager.getLayerData('streetSweeping');
+        const dayBuckets = layerData?._dayBuckets;
 
-        console.log(`Street sweeping colors refreshed (${this.currentMode} mode)`);
+        if (this.currentMode === 'simple' && dayBuckets) {
+            // Optimized path: use day buckets to assign colors in bulk
+            this._refreshWithDayBuckets(layer, dayBuckets);
+        } else {
+            // Standard path: iterate all features
+            layer.eachLayer((sublayer) => {
+                const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
+                sublayer.setStyle(style);
+            });
+        }
+
+        const elapsed = (performance.now() - startTime).toFixed(1);
+        console.log(`Street sweeping colors refreshed in ${elapsed}ms (${this.currentMode} mode)`);
+    }
+
+    /**
+     * Refresh colors using day buckets for efficient bulk assignment
+     * Features are stored in order matching the bucket ranges
+     *
+     * Optimization: For 5 of 7 days (not today or tomorrow), we skip
+     * per-feature color calculation entirely and apply green directly.
+     * This reduces color calculation from ~38K features to ~11K (today + tomorrow).
+     *
+     * @param {L.LayerGroup} layer Leaflet layer group
+     * @param {Object} dayBuckets Day bucket metadata with start/end indices
+     */
+    _refreshWithDayBuckets(layer, dayBuckets) {
+        const currentDayKey = String(this._cachedDayIndex);
+        const tomorrowDayKey = String(this._cachedTomorrowIndex);
+
+        // Pre-fetch pooled styles for bulk assignment (no allocation during loop)
+        const greenStyle = this.layerManager.getPooledSweepingStyle('#00ff00');
+        const yellowStyle = this.layerManager.getPooledSweepingStyle('#ffff00');
+        const grayStyle = this.layerManager.getPooledSweepingStyle('#808080');
+
+        // Convert layer to array for indexed access
+        const sublayers = [];
+        layer.eachLayer(sublayer => sublayers.push(sublayer));
+
+        let todayCount = 0, bulkCount = 0;
+
+        // Process each day bucket
+        for (const [dayKey, range] of Object.entries(dayBuckets)) {
+            const { start, end } = range;
+
+            // Determine color strategy for this bucket
+            if (dayKey === currentDayKey) {
+                // Today's features: need per-feature time check
+                for (let i = start; i < end && i < sublayers.length; i++) {
+                    const sublayer = sublayers[i];
+                    if (!sublayer?.feature) continue;
+                    const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
+                    sublayer.setStyle(style);
+                    todayCount++;
+                }
+            } else {
+                // Other days: bulk assign without per-feature calculation
+                const style = dayKey === tomorrowDayKey ? yellowStyle :
+                              dayKey === 'n' ? grayStyle : greenStyle;
+
+                for (let i = start; i < end && i < sublayers.length; i++) {
+                    const sublayer = sublayers[i];
+                    if (!sublayer?.feature) continue;
+                    sublayer.setStyle(style);
+                    bulkCount++;
+                }
+            }
+        }
+
+        console.log(`  Day bucket refresh: ${todayCount} features with time check, ${bulkCount} bulk-assigned`);
     }
 
     /**
