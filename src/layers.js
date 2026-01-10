@@ -412,7 +412,10 @@ export class LayerManager {
                 let offsetCount = 0;
 
                 for (const feature of data.features) {
-                    if (!feature.geometry || feature.geometry.type !== 'LineString') continue;
+                    // Skip features without valid LineString geometry
+                    if (!feature.geometry ||
+                        feature.geometry.type !== 'LineString' ||
+                        !feature.geometry.coordinates) continue;
 
                     // Calculate and cache offset coordinates on the feature
                     const offsetCoords = this.offsetLineForSide(
@@ -421,7 +424,9 @@ export class LayerManager {
                     );
 
                     // Store offset coords in a separate property (don't modify original)
-                    if (offsetCoords[0][0] !== feature.geometry.coordinates[0][0]) {
+                    // Check that we got valid offset coords back
+                    if (offsetCoords && offsetCoords.length >= 2 &&
+                        offsetCoords[0][0] !== feature.geometry.coordinates[0][0]) {
                         feature._offsetCoords = offsetCoords;
                         offsetCount++;
                     }
@@ -485,11 +490,16 @@ export class LayerManager {
      * @returns {Array} GeoJSON coordinate array [[lng, lat], ...]
      */
     offsetLineForSide(coords, feature) {
+        // Guard: return early if coords is null/undefined or too short
+        if (!coords || coords.length < 2) {
+            return coords;
+        }
+
         const side = feature.properties.sd; // 'L' or 'R' (slim key)
         const offsetMeters = 3; // 3 meters offset from centerline
 
-        // If no side info or only 1 point, return as-is
-        if (!side || coords.length < 2) {
+        // If no side info, return as-is
+        if (!side) {
             return coords;
         }
 
