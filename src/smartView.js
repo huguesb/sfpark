@@ -258,6 +258,9 @@ export class SmartViewController {
 
         this.predictedDay = now.getDay();
         this.predictedTime = `${hours}:${minutes}`;
+
+        // Update cached values for color calculations
+        this._cacheCurrentTime();
     }
 
     /**
@@ -269,7 +272,8 @@ export class SmartViewController {
         this.predictedDay = dayValue;
         this.predictedTime = timeValue;
 
-        // Refresh street sweeping colors with new prediction
+        // Update cached values and refresh colors
+        this._cacheCurrentTime();
         this.refreshStreetSweeping();
     }
 
@@ -432,26 +436,24 @@ export class SmartViewController {
      *   Yellow: Street cleaning tomorrow
      *   Green:  Already done today, or not until day after tomorrow
      *
+     * Uses cached time values from _cacheCurrentTime() for performance.
+     *
      * @param {Object} props Feature properties with pre-parsed values
      * @returns {string} Color hex code
      */
     getSmartSweepingColorFast(props) {
         const { dayIndex, startMin, endMin } = props;
 
-        // Get current or predicted time
-        let currentDayIndex, currentMinutes;
-
-        if (this.predictedDay !== null && this.predictedTime !== null) {
-            currentDayIndex = this.predictedDay;
-            const [hours, minutes] = this.predictedTime.split(':').map(Number);
-            currentMinutes = hours * 60 + minutes;
-        } else {
-            const now = new Date();
-            currentDayIndex = now.getDay();
-            currentMinutes = now.getHours() * 60 + now.getMinutes();
+        // Validate required fields
+        if (dayIndex === undefined || startMin === undefined || endMin === undefined) {
+            return '#808080';  // Gray: incomplete data
         }
 
-        const tomorrowDayIndex = (currentDayIndex + 1) % 7;
+        // Use cached time values (set by _cacheCurrentTime before refresh loop)
+        // Fallback to predictedDay/Time if cache not yet initialized
+        const currentDayIndex = this._cachedDayIndex ?? this.predictedDay;
+        const currentMinutes = this._cachedMinutes ?? 0;
+        const tomorrowDayIndex = this._cachedTomorrowIndex ?? ((this.predictedDay + 1) % 7);
 
         // Same day as sweeping
         if (dayIndex === currentDayIndex) {
@@ -747,6 +749,9 @@ export class SmartViewController {
             return;
         }
 
+        // Cache current time values once for all features (perf optimization)
+        this._cacheCurrentTime();
+
         // Re-apply styles (will use smart or detailed colors based on mode)
         layer.eachLayer((sublayer) => {
             const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
@@ -754,6 +759,17 @@ export class SmartViewController {
         });
 
         console.log(`Street sweeping colors refreshed (${this.currentMode} mode)`);
+    }
+
+    /**
+     * Cache the current reference time for color calculations
+     * Called once per refresh to avoid recalculating for each feature
+     */
+    _cacheCurrentTime() {
+        const [hours, minutes] = this.predictedTime.split(':').map(Number);
+        this._cachedDayIndex = this.predictedDay;
+        this._cachedMinutes = hours * 60 + minutes;
+        this._cachedTomorrowIndex = (this.predictedDay + 1) % 7;
     }
 
     /**

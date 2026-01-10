@@ -404,41 +404,56 @@ export class DataLoader {
 
     /**
      * Fetch all pre-processed data from the proxy server
+     * Uses promise deduplication to prevent parallel fetches
      * @returns {Promise<Object>} Pre-processed data with all layers
      */
     async fetchPreprocessedData() {
-        // Check if already cached
+        // If already cached, return immediately
         if (this.preprocessedData) {
-            console.log('Using cached pre-processed data');
             return this.preprocessedData;
         }
 
+        // If fetch is in progress, wait for it (prevents duplicate requests)
+        if (this._fetchInProgress) {
+            return this._fetchInProgress;
+        }
+
+        // Start fetch and store promise for concurrent callers
+        this._fetchInProgress = this._doFetchPreprocessedData();
+
+        try {
+            const data = await this._fetchInProgress;
+            this.preprocessedData = data;
+            return data;
+        } finally {
+            this._fetchInProgress = null;
+        }
+    }
+
+    /**
+     * Internal: Actually perform the fetch
+     */
+    async _doFetchPreprocessedData() {
         console.log('Fetching pre-processed data from proxy...');
         const startTime = performance.now();
 
-        try {
-            // Browser automatically handles ETag caching:
-            // - First request: 200 OK with data
-            // - Subsequent requests: sends If-None-Match header
-            // - If unchanged: 304 Not Modified (browser uses cached copy)
-            // - If changed: 200 OK with new data
-            const response = await this.fetchWithTimeout(this.PROXY_URL, 15000);
+        // Browser automatically handles ETag caching:
+        // - First request: 200 OK with data
+        // - Subsequent requests: sends If-None-Match header
+        // - If unchanged: 304 Not Modified (browser uses cached copy)
+        // - If changed: 200 OK with new data
+        const response = await this.fetchWithTimeout(this.PROXY_URL, 15000);
 
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            }
-
-            const data = await response.json();
-            this.preprocessedData = data;
-
-            const elapsed = (performance.now() - startTime).toFixed(0);
-            console.log(`✓ Pre-processed data loaded in ${elapsed}ms (version: ${data.version})`);
-
-            return data;
-        } catch (error) {
-            console.error('Failed to fetch pre-processed data:', error);
-            throw error;
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
+
+        const data = await response.json();
+
+        const elapsed = (performance.now() - startTime).toFixed(0);
+        console.log(`✓ Pre-processed data loaded in ${elapsed}ms (version: ${data.v || data.version})`);
+
+        return data;
     }
 
     /**
