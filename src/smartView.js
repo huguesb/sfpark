@@ -24,9 +24,8 @@ export class SmartViewController {
         controlPanel.innerHTML = `
             <div class="smart-controls-inner">
                 <div class="control-group">
-                    <label for="rpp-zone-select">My Permit Zone:</label>
+                    <label for="rpp-zone-select">Permit Zone(s):</label>
                     <select id="rpp-zone-select">
-                        <option value="">None (Show All)</option>
                         ${this.generateZoneOptions()}
                     </select>
                 </div>
@@ -40,6 +39,14 @@ export class SmartViewController {
 
         // Add to map
         document.getElementById('map').appendChild(controlPanel);
+
+        // Restore saved zone selection from localStorage
+        const savedZone = localStorage.getItem('sfpark-selected-zone');
+        if (savedZone !== null) {
+            document.getElementById('rpp-zone-select').value = savedZone;
+            // Store the zone (will be applied when layers load)
+            this.selectedZone = savedZone || null;
+        }
 
         // Event listeners
         document.getElementById('rpp-zone-select').addEventListener('change', (e) => {
@@ -58,7 +65,12 @@ export class SmartViewController {
         const zones = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
                        'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
                        'AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'HV'];
-        return zones.map(z => `<option value="${z}">Zone ${z}</option>`).join('');
+
+        // First option: "None", second: "Show all", then individual zones
+        let html = '<option value="none">None</option>';
+        html += '<option value="">Show all</option>';
+        html += zones.map(z => `<option value="${z}">Zone ${z}</option>`).join('');
+        return html;
     }
 
     /**
@@ -175,11 +187,17 @@ export class SmartViewController {
 
     /**
      * Set selected permit zone
-     * @param {string} zone Zone letter (e.g., 'A', 'G')
+     * @param {string} zone Zone letter (e.g., 'A', 'G'), 'none' (hide all), or '' (show all)
      */
     setPermitZone(zone) {
+        // Save to localStorage
+        localStorage.setItem('sfpark-selected-zone', zone);
+
+        // Store the zone value ('none' = hide all, '' = show all, 'G' = show only G)
         this.selectedZone = zone || null;
-        console.log(`Selected permit zone: ${zone || 'None'}`);
+
+        const displayZone = zone === 'none' ? 'None' : (zone === '' || !zone ? 'Show all' : zone);
+        console.log(`Selected permit zone: ${displayZone}`);
 
         // Apply filter immediately (works in both modes)
         this.applyZoneFilter();
@@ -199,24 +217,35 @@ export class SmartViewController {
             const zone = sublayer.feature?.properties?.zone;
             const baseStyle = this.layerManager.getFeatureStyle('parkingRegulations', sublayer.feature);
 
-            // In simple mode with a zone selected, filter
-            // In detailed mode, show all zones
-            const shouldShow = this.currentMode === 'detailed' ||
-                               !this.selectedZone ||
-                               zone === this.selectedZone;
+            // Determine if this zone should be visible
+            let shouldShow;
+            if (this.currentMode === 'detailed') {
+                // Detailed mode: always show all zones
+                shouldShow = true;
+            } else if (this.selectedZone === 'none') {
+                // "None" selected: hide all zones
+                shouldShow = false;
+            } else if (!this.selectedZone) {
+                // "Show all" or no selection: show all zones
+                shouldShow = true;
+            } else {
+                // Specific zone selected: show only that zone
+                shouldShow = zone === this.selectedZone;
+            }
 
             if (shouldShow) {
                 // Show this zone with proper styling
                 sublayer.setStyle({ ...baseStyle, opacity: 0.7, fillOpacity: 0.2 });
                 sublayer._isFiltered = false;
             } else {
-                // Hide other zones
+                // Hide this zone
                 sublayer.setStyle({ opacity: 0, fillOpacity: 0 });
                 sublayer._isFiltered = true;
             }
         });
 
-        console.log(`Zone filter applied: showing ${this.selectedZone || 'all zones'}`);
+        const displayZone = this.selectedZone === 'none' ? 'none (hidden)' : (this.selectedZone || 'all zones');
+        console.log(`Zone filter applied: showing ${displayZone}`);
     }
 
     /**

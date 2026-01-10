@@ -35,6 +35,9 @@ export class UIController {
         // Search
         this.initializeSearch();
 
+        // GPS button in search bar
+        this.initializeGPSButton();
+
         // Refresh button
         this.initializeRefreshButton();
 
@@ -53,6 +56,18 @@ export class UIController {
         const dayCheckboxes = document.querySelectorAll('.filter-sweeping-day');
 
         if (!sweepingCheckbox || !filterBtn || !dropdown) return;
+
+        // Restore day filter selections from localStorage
+        dayCheckboxes.forEach(checkbox => {
+            const day = checkbox.value;
+            const savedState = localStorage.getItem(`sfpark-day-${day}`);
+            if (savedState !== null) {
+                checkbox.checked = savedState === 'true';
+            }
+        });
+
+        // Sync initial state (in case browser persisted checkbox state across reload)
+        filterBtn.disabled = !sweepingCheckbox.checked;
 
         // Enable/disable filter button based on checkbox state
         sweepingCheckbox.addEventListener('change', () => {
@@ -86,6 +101,8 @@ export class UIController {
         // Apply filters when day checkboxes change
         dayCheckboxes.forEach(checkbox => {
             checkbox.addEventListener('change', () => {
+                // Save day selection to localStorage
+                localStorage.setItem(`sfpark-day-${checkbox.value}`, checkbox.checked);
                 this.applyLayerFilters('streetSweeping');
             });
         });
@@ -94,6 +111,7 @@ export class UIController {
         selectAllBtn.addEventListener('click', () => {
             dayCheckboxes.forEach(cb => {
                 cb.checked = true;
+                localStorage.setItem(`sfpark-day-${cb.value}`, true);
             });
             this.applyLayerFilters('streetSweeping');
         });
@@ -102,6 +120,7 @@ export class UIController {
         clearAllBtn.addEventListener('click', () => {
             dayCheckboxes.forEach(cb => {
                 cb.checked = false;
+                localStorage.setItem(`sfpark-day-${cb.value}`, false);
             });
             this.applyLayerFilters('streetSweeping');
         });
@@ -137,10 +156,22 @@ export class UIController {
     initializeLayerToggles() {
         const layerCheckboxes = document.querySelectorAll('[data-layer]');
 
+        // Restore layer states from localStorage
+        layerCheckboxes.forEach(checkbox => {
+            const layerName = checkbox.dataset.layer;
+            const savedState = localStorage.getItem(`sfpark-layer-${layerName}`);
+            if (savedState !== null) {
+                checkbox.checked = savedState === 'true';
+            }
+        });
+
         layerCheckboxes.forEach(checkbox => {
             checkbox.addEventListener('change', async (e) => {
                 const layerName = e.target.dataset.layer;
                 const isChecked = e.target.checked;
+
+                // Save layer state to localStorage
+                localStorage.setItem(`sfpark-layer-${layerName}`, isChecked);
 
                 try {
                     await this.layerManager.toggleLayer(layerName, isChecked);
@@ -155,6 +186,7 @@ export class UIController {
                     console.error(`Failed to toggle ${layerName}:`, error);
                     // Revert checkbox state
                     e.target.checked = !isChecked;
+                    localStorage.setItem(`sfpark-layer-${layerName}`, !isChecked);
 
                     // Show appropriate error message
                     if (error.message && error.message.includes('no valid geographic data')) {
@@ -261,6 +293,27 @@ export class UIController {
         document.addEventListener('click', (e) => {
             if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
                 searchResults.classList.add('hidden');
+            }
+        });
+    }
+
+    /**
+     * Initialize GPS button in search bar
+     */
+    initializeGPSButton() {
+        const gpsBtn = document.getElementById('gps-search-btn');
+        if (!gpsBtn) return;
+
+        gpsBtn.addEventListener('click', async () => {
+            try {
+                // Request geolocation permission and center map
+                const position = await this.geolocation.getCurrentPosition();
+                if (position) {
+                    this.map.setView([position.lat, position.lng], 16);
+                }
+            } catch (error) {
+                console.error('Failed to get GPS location:', error);
+                this.showErrorNotification('Unable to access your location. Please check your browser permissions.');
             }
         });
     }

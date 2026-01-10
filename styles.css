@@ -78,16 +78,18 @@ body {
 /* Search Container */
 #search-container {
     position: absolute;
-    bottom: 80px;  /* Moved to bottom, above zoom controls */
-    left: 50%;
-    transform: translateX(-50%);
+    top: 10px;
+    left: 10px;
     z-index: 1000;
-    width: 90%;
-    max-width: 400px;
+    width: 400px;
+    max-width: calc(100vw - 20px);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
 #search-input {
-    width: 100%;
+    flex: 1;
     padding: 12px 16px;
     font-size: 16px;
     border: none;
@@ -101,18 +103,43 @@ body {
     box-shadow: var(--shadow-large);
 }
 
+.gps-search-btn {
+    width: 48px;
+    height: 48px;
+    background: var(--bg-white);
+    border: none;
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--primary-color);
+    transition: all 0.2s;
+    flex-shrink: 0;
+}
+
+.gps-search-btn:hover {
+    box-shadow: var(--shadow-large);
+    transform: scale(1.05);
+}
+
+.gps-search-btn:active {
+    transform: scale(0.95);
+}
+
 .search-results {
     position: absolute;
-    top: 100%;
+    top: 56px;
     left: 0;
     right: 0;
-    margin-top: 8px;
     background: var(--bg-white);
     border-radius: 8px;
     box-shadow: var(--shadow-large);
     max-height: 300px;
     overflow-y: auto;
     z-index: 1001;
+    width: 100%;
 }
 
 .search-results.hidden {
@@ -176,11 +203,11 @@ body {
 /* Desktop: Sidebar */
 @media (min-width: 768px) {
     .control-panel {
-        top: 80px;
-        right: 16px;
+        top: 90px;
+        right: 10px;
         bottom: auto;
         width: 320px;
-        max-height: calc(100vh - 96px);
+        max-height: calc(100vh - 106px);
         border-radius: 12px;
         transform: none;
     }
@@ -596,8 +623,7 @@ body {
 .smart-controls {
     position: absolute;
     top: 10px;
-    left: 50%;
-    transform: translateX(-50%);
+    right: 10px;
     z-index: 1000;
     background: white;
     border-radius: 12px;
@@ -662,11 +688,18 @@ body {
 
 /* Responsive adjustments */
 @media (max-width: 768px) {
-    .smart-controls {
+    #search-container {
         top: 5px;
         left: 5px;
         right: 5px;
-        transform: none;
+        width: auto;
+        max-width: none;
+    }
+
+    .smart-controls {
+        top: 65px;
+        left: 5px;
+        right: 5px;
         padding: 10px;
     }
 

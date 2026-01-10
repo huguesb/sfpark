@@ -24,6 +24,12 @@
     <!-- Search bar -->
     <div id="search-container" class="control-container">
         <input type="text" id="search-input" placeholder="Search address in San Francisco..." />
+        <button id="gps-search-btn" class="gps-search-btn" aria-label="Center on my location">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <circle cx="12" cy="12" r="3" fill="currentColor"></circle>
+            </svg>
+        </button>
         <div id="search-results" class="search-results hidden"></div>
     </div>
 
@@ -37,14 +43,6 @@
         <div class="panel-content">
             <!-- Layer toggles -->
             <div class="layer-section">
-                <div class="layer-toggle">
-                    <label>
-                        <input type="checkbox" data-layer="parkingRegulations" id="layer-regulations">
-                        <span>Parking Permit Zones</span>
-                        <span class="feature-count" data-count="parkingRegulations"></span>
-                    </label>
-                </div>
-
                 <div class="layer-toggle">
                     <label>
                         <input type="checkbox" data-layer="streetSweeping" id="layer-sweeping">
@@ -151,6 +149,6 @@
     <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 
     <!-- App modules -->
-    <script type="module" src="src/main.js?v=19"></script>
+    <script type="module" src="src/main.js?v=21"></script>
 </body>
 </html>
