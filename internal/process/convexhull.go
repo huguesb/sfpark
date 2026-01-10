@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 )
 
 // Point represents a 2D point
@@ -89,4 +90,75 @@ func convexHull(points []Point) []Point {
 // >0: left turn, <0: right turn, 0: collinear
 func crossProduct(o, a, b Point) float64 {
 	return (a.Lng-o.Lng)*(b.Lat-o.Lat) - (a.Lat-o.Lat)*(b.Lng-o.Lng)
+}
+
+// RPPZone represents an RPP zone with its convex hull boundary
+type RPPZone struct {
+	Zone    string
+	HrLimit int
+	Hull    []Point
+}
+
+// pointInPolygon checks if a point is inside a polygon using ray casting
+func pointInPolygon(p Point, polygon []Point) bool {
+	if len(polygon) < 3 {
+		return false
+	}
+
+	n := len(polygon)
+	inside := false
+
+	j := n - 1
+	for i := 0; i < n; i++ {
+		pi := polygon[i]
+		pj := polygon[j]
+
+		// Check if the ray from p going right crosses edge (pj, pi)
+		if (pi.Lat > p.Lat) != (pj.Lat > p.Lat) {
+			// Calculate x-coordinate of intersection
+			slope := (pj.Lng - pi.Lng) / (pj.Lat - pi.Lat)
+			xIntersect := pi.Lng + slope*(p.Lat-pi.Lat)
+			if p.Lng < xIntersect {
+				inside = !inside
+			}
+		}
+		j = i
+	}
+
+	return inside
+}
+
+// lineFullyInPolygon checks if ALL points of a line are inside a polygon
+func lineFullyInPolygon(line []Point, polygon []Point) bool {
+	for _, p := range line {
+		if !pointInPolygon(p, polygon) {
+			return false
+		}
+	}
+	return true
+}
+
+// FindContainingZones finds ALL RPP zones that fully contain the given line segment.
+// Returns comma-separated zone letters and the minimum hour limit among all zones.
+// Returns empty string if not in any zone.
+func FindContainingZones(line []Point, zones []RPPZone) (string, int) {
+	var matchedZones []string
+	minHrLimit := 999
+
+	for _, zone := range zones {
+		if lineFullyInPolygon(line, zone.Hull) {
+			matchedZones = append(matchedZones, zone.Zone)
+			if zone.HrLimit < minHrLimit {
+				minHrLimit = zone.HrLimit
+			}
+		}
+	}
+
+	if len(matchedZones) == 0 {
+		return "", 0
+	}
+
+	// Sort for consistent output
+	sort.Strings(matchedZones)
+	return strings.Join(matchedZones, ","), minHrLimit
 }

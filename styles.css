@@ -676,6 +676,13 @@ body {
     font-size: 12px;
 }
 
+.street-rpp-info {
+    color: var(--primary-color);
+    margin-top: 4px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
 /* Utility Classes */
 .hidden {
     display: none !important;
@@ -948,8 +955,11 @@ body {
 
 /* Collapsible simple settings */
 .simple-settings {
-    padding-top: 10px;
-    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 12px;
+    margin-top: 12px;
     border-top: 1px solid var(--border-color);
 }
 

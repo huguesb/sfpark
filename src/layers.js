@@ -1157,7 +1157,7 @@ export class LayerManager {
      */
     createCompactStreetPopup(layerName, props, color) {
         if (layerName === 'streetSweeping') {
-            // Slim keys: n=streetName, d=dayIndex, s=startMin, e=endMin, sd=side
+            // Slim keys: n=streetName, d=dayIndex, s=startMin, e=endMin, sd=side, z=zone, hr=hrLimit
             const streetName = props.n || 'Street Cleaning';
             // Derive human-readable values on-demand
             const day = formatDayName(props.d);
@@ -1169,10 +1169,22 @@ export class LayerManager {
             // Combine info on one line: "Street Name · Day · Time · Side"
             const info = [day, timeRange, side].filter(Boolean).join(' · ');
 
+            // RPP zone info (if segment is in an RPP zone)
+            // props.z may be comma-separated if in multiple zones (e.g., "A,B")
+            let rppInfo = '';
+            if (props.z) {
+                const zones = props.z.split(',');
+                const hrLimit = props.hr || 2;
+                const zoneLabel = zones.length > 1 ? 'RPP Zones' : 'RPP Zone';
+                const zoneList = zones.join(', ');
+                rppInfo = `<div class="street-rpp-info">${zoneLabel} ${zoneList} · ${hrLimit}hr limit</div>`;
+            }
+
             return `
                 <div class="street-hover-popup" style="border-color: ${color}">
                     <strong>${streetName}</strong>
                     ${info ? `<div class="street-time-info">${info}</div>` : ''}
+                    ${rppInfo}
                 </div>
             `;
         } else if (layerName === 'blueZones') {

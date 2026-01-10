@@ -752,7 +752,7 @@ export class SmartViewController {
         }
 
         layer.eachLayer((sublayer) => {
-            const zone = sublayer.feature?.properties?.zone;
+            const zone = sublayer.feature?.properties?.z;  // slim key: z=zone
             const baseStyle = this.layerManager.getFeatureStyle('parkingRegulations', sublayer.feature);
 
             // Determine if this zone should be visible based on dropdown selection
@@ -829,7 +829,10 @@ export class SmartViewController {
             if (simpleLegendRow) {
                 simpleLegendRow.classList.remove('hidden');
             }
-            // Keep settings collapsed when switching back to simple
+            // Keep settings panel visible when switching back to simple
+            if (simpleSettings) {
+                simpleSettings.classList.remove('hidden');
+            }
 
             // Hide extra layers, show only street sweeping and RPP
             this.showSimpleLayers();

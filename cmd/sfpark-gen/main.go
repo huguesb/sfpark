@@ -63,9 +63,22 @@ func main() {
 	log.Println("Processing data (slim format)...")
 	slimLayers := make(map[string]interface{})
 
+	// First, extract RPP zone hulls for spatial tagging of street sweeping
+	var rppZones []process.RPPZone
+	if results.ParkingRegulations != nil {
+		var err error
+		rppZones, err = process.ExtractRPPZones(results.ParkingRegulations)
+		if err != nil {
+			log.Printf("Warning: Failed to extract RPP zones for spatial lookup: %v", err)
+		} else {
+			log.Printf("  Extracted %d RPP zone hulls for spatial tagging", len(rppZones))
+		}
+	}
+
 	// Process street sweeping (day-bucketed format for fast client-side processing)
+	// Pass RPP zones to tag segments with zone info
 	if results.StreetSweeping != nil {
-		byDay, err := process.ProcessStreetSweepingByDay(results.StreetSweeping)
+		byDay, err := process.ProcessStreetSweepingByDay(results.StreetSweeping, rppZones)
 		if err != nil {
 			log.Printf("Warning: Failed to process street sweeping: %v", err)
 		} else {
@@ -96,7 +109,7 @@ func main() {
 		}
 	}
 
-	// Process RPP zones
+	// Process RPP zones (slim format for display)
 	if results.ParkingRegulations != nil {
 		slim, err := process.ProcessRPPZonesSlim(results.ParkingRegulations)
 		if err != nil {

@@ -81,6 +81,9 @@ var (
 // This enables fast client-side color calculation by allowing iteration over only
 // the relevant days (today/tomorrow) instead of all 38K features.
 //
+// If rppZones is provided, each segment is tagged with its containing RPP zone
+// (only if ALL points of the segment are inside the zone's convex hull).
+//
 // Output structure:
 //
 //	{
@@ -91,7 +94,7 @@ var (
 //	  "7": [...], // Holiday features (special schedules for Jan 1, Thanksgiving, Dec 25)
 //	  "n": [...]  // Features with no day info
 //	}
-func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, error) {
+func ProcessStreetSweepingByDay(input *fetch.GeoJSON, rppZones []RPPZone) (StreetSweepingByDay, error) {
 	if input == nil {
 		return nil, fmt.Errorf("nil input")
 	}
@@ -102,6 +105,8 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, erro
 		output[strconv.Itoa(i)] = make([]SlimFeature, 0)
 	}
 	output["n"] = make([]SlimFeature, 0)
+
+	rppTagged := 0
 
 	for _, f := range input.Features {
 		sf := SlimFeature{
@@ -158,7 +163,28 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, erro
 		}
 		sf.C = coords
 
+		// Check if segment is fully contained in RPP zone(s)
+		if len(rppZones) > 0 {
+			// Convert coords to Points for spatial check
+			linePoints := make([]Point, len(coords))
+			for i, c := range coords {
+				linePoints[i] = Point{Lng: c[0], Lat: c[1]}
+			}
+
+			// Find all containing zones (may be multiple overlapping zones)
+			zones, minHrLimit := FindContainingZones(linePoints, rppZones)
+			if zones != "" {
+				sf.Z = zones // comma-separated if multiple
+				sf.Hr = &minHrLimit
+				rppTagged++
+			}
+		}
+
 		output[dayKey] = append(output[dayKey], sf)
+	}
+
+	if len(rppZones) > 0 {
+		fmt.Printf("    Tagged %d segments with RPP zone info\n", rppTagged)
 	}
 
 	return output, nil
@@ -237,6 +263,75 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 	}
 
 	return output, nil
+}
+
+// ExtractRPPZones extracts RPP zone convex hulls for spatial lookups.
+// Used to tag street sweeping segments with their containing zone.
+func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
+	if input == nil {
+		return nil, fmt.Errorf("nil input")
+	}
+
+	// Group by zone and collect points
+	zones := make(map[string]*ZoneData)
+
+	for _, f := range input.Features {
+		props := f.Properties
+		var featureZones []string
+		for _, field := range []string{"RPPAREA1", "RPPAREA2", "RPPAREA3"} {
+			if zone, ok := props[field].(string); ok {
+				zone = strings.TrimSpace(zone)
+				if zone != "" && zone != " " && zone != "None" {
+					featureZones = append(featureZones, zone)
+				}
+			}
+		}
+
+		for _, zone := range featureZones {
+			if _, ok := zones[zone]; !ok {
+				hrLimit := 2
+				if hl, ok := props["HRLIMIT"].(float64); ok {
+					hrLimit = int(hl)
+				}
+				zones[zone] = &ZoneData{
+					Points: make([]Point, 0),
+					Props: map[string]interface{}{
+						"zone":    zone,
+						"hrLimit": hrLimit,
+					},
+				}
+			}
+
+			zd := zones[zone]
+			if f.Geometry.Type == "LineString" {
+				if coords, ok := f.Geometry.Coordinates.([]interface{}); ok {
+					for _, c := range coords {
+						if pt, ok := c.([]interface{}); ok && len(pt) >= 2 {
+							lng := toFloat64(pt[0])
+							lat := toFloat64(pt[1])
+							zd.Points = append(zd.Points, Point{Lng: lng, Lat: lat})
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Build convex hulls
+	result := make([]RPPZone, 0, len(zones))
+	for _, zd := range zones {
+		hull := convexHull(zd.Points)
+		if len(hull) < 3 {
+			continue
+		}
+		result = append(result, RPPZone{
+			Zone:    zd.Props["zone"].(string),
+			HrLimit: zd.Props["hrLimit"].(int),
+			Hull:    hull,
+		})
+	}
+
+	return result, nil
 }
 
 // ProcessRPPZonesSlim aggregates RPP zones to slim polygon format
