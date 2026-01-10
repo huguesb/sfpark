@@ -24,6 +24,10 @@ CGO_ENABLED=0 go build -ldflags="-s -w" -o "$SCRIPT_DIR/sfpark-gen" ./cmd/sfpark
 
 mkdir -p "$STAGING_DIR/www"
 
+# Install JS dependencies (rbush for spatial indexing)
+echo "Installing JS dependencies..."
+cd "$SCRIPT_DIR" && bun install --frozen-lockfile
+
 # Bundle JavaScript with Bun (single file, minified)
 echo "Bundling JavaScript..."
 bun build "$SCRIPT_DIR/src/main.js" \
