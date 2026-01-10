@@ -500,6 +500,10 @@ export class DataLoader {
     /**
      * Convert day-bucketed street sweeping format to GeoJSON
      * Stores the day buckets for efficient color calculation
+     *
+     * Note: Human-readable values (weekday, fromhour, tohour) are NOT stored here.
+     * They are derived on-demand in popup handlers to avoid 114K string allocations.
+     *
      * @param {Object} bucketedData Object with day keys ("0"-"6", "n")
      * @returns {Object} GeoJSON-like FeatureCollection with _dayBuckets metadata
      */
@@ -515,24 +519,17 @@ export class DataLoader {
             const startIndex = allFeatures.length;
 
             for (const f of features) {
-                const props = {};
-
-                // Keep pre-parsed integers for fast color calculation
-                if (f.d !== undefined) props.dayIndex = f.d;
-                if (f.s !== undefined) props.startMin = f.s;
-                if (f.e !== undefined) props.endMin = f.e;
-                if (f.n) props.streetName = f.n;
-                if (f.sd) props.side = f.sd;
-
-                // Derive human-readable values for popups
-                if (f.d !== undefined) props.weekday = dayNames[f.d];
-                if (f.s !== undefined) props.fromhour = this.formatHour(f.s);
-                if (f.e !== undefined) props.tohour = this.formatHour(f.e);
-
+                // Only store essential data - human-readable strings derived on-demand in popups
                 allFeatures.push({
                     type: 'Feature',
                     geometry: { type: 'LineString', coordinates: f.c },
-                    properties: props
+                    properties: {
+                        dayIndex: f.d,      // For color calculation
+                        startMin: f.s,      // For color calculation
+                        endMin: f.e,        // For color calculation
+                        streetName: f.n,    // For popup
+                        side: f.sd          // For popup + line offset
+                    }
                 });
             }
 
@@ -553,13 +550,13 @@ export class DataLoader {
 
     /**
      * Convert slim format features to GeoJSON-compatible format
+     * Note: For streetSweeping, human-readable values are derived on-demand in popups
      * @param {string} layerName Layer name
      * @param {Array} features Slim format features
      * @returns {Object} GeoJSON-like FeatureCollection
      */
     convertSlimToGeoJSON(layerName, features) {
         const geomTypes = { 'L': 'LineString', 'P': 'Point', 'Y': 'Polygon' };
-        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
         const converted = features.map(f => {
             const geomType = geomTypes[f.g] || f.g;
@@ -567,16 +564,12 @@ export class DataLoader {
 
             // Map slim keys to full property names based on layer
             if (layerName === 'streetSweeping') {
-                // Keep pre-parsed integers for fast color calculation
+                // Only store integers - human-readable derived on-demand in popup
                 if (f.d !== undefined) props.dayIndex = f.d;
                 if (f.s !== undefined) props.startMin = f.s;
                 if (f.e !== undefined) props.endMin = f.e;
                 if (f.n) props.streetName = f.n;
                 if (f.sd) props.side = f.sd;
-                // Derive human-readable values for popups
-                if (f.d !== undefined) props.weekday = dayNames[f.d];
-                if (f.s !== undefined) props.fromhour = this.formatHour(f.s);
-                if (f.e !== undefined) props.tohour = this.formatHour(f.e);
             } else if (layerName === 'parkingMeters') {
                 if (f.n) props.streetName = f.n;
                 if (f.r) props.rates = f.r;

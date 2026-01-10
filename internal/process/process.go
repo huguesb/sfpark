@@ -58,23 +58,6 @@ type SlimFeature struct {
 	Hr *int   `json:"hr,omitempty"` // hour limit
 }
 
-// Legacy types for compatibility during transition
-type ProcessedGeoJSON struct {
-	Type     string             `json:"type"`
-	Features []ProcessedFeature `json:"features"`
-}
-
-type ProcessedFeature struct {
-	Type       string                 `json:"type"`
-	Geometry   ProcessedGeometry      `json:"geometry"`
-	Properties map[string]interface{} `json:"properties"`
-}
-
-type ProcessedGeometry struct {
-	Type        string      `json:"type"`
-	Coordinates interface{} `json:"coordinates"`
-}
-
 // Day name to index mapping (0=Sunday, 1=Monday, etc.)
 var dayIndex = map[string]int{
 	"sun": 0, "sunday": 0,
@@ -92,66 +75,6 @@ var (
 	timeHHMM   = regexp.MustCompile(`^(\d{3,4})$`)
 	timeColons = regexp.MustCompile(`^(\d{1,2}):(\d{2})$`)
 )
-
-// ProcessStreetSweepingSlim transforms street sweeping data to slim format
-func ProcessStreetSweepingSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
-	if input == nil {
-		return nil, fmt.Errorf("nil input")
-	}
-
-	output := &ProcessedLayer{
-		Features: make([]SlimFeature, 0, len(input.Features)),
-	}
-
-	for _, f := range input.Features {
-		sf := SlimFeature{
-			G: "L", // LineString
-		}
-
-		// Parse weekday to dayIndex
-		if weekday, ok := f.Properties["weekday"].(string); ok {
-			if idx, found := parseDayIndex(weekday); found {
-				sf.D = &idx
-			}
-		}
-		if sf.D == nil {
-			if fullname, ok := f.Properties["fullname"].(string); ok {
-				if idx, found := parseDayIndex(fullname); found {
-					sf.D = &idx
-				}
-			}
-		}
-
-		// Parse times
-		if fromHour := extractHour(f.Properties["fromhour"]); fromHour >= 0 {
-			mins := fromHour * 60
-			sf.S = &mins
-		}
-		if toHour := extractHour(f.Properties["tohour"]); toHour >= 0 {
-			mins := toHour * 60
-			sf.E = &mins
-		}
-
-		// Street name
-		if name, ok := f.Properties["corridor"].(string); ok && name != "" {
-			sf.N = name
-		} else if name, ok := f.Properties["street_name"].(string); ok && name != "" {
-			sf.N = name
-		}
-
-		// Side
-		if side, ok := f.Properties["cnnrightleft"].(string); ok {
-			sf.Sd = side
-		}
-
-		// Coordinates with reduced precision
-		sf.C = reduceLineStringCoords(f.Geometry.Coordinates)
-
-		output.Features = append(output.Features, sf)
-	}
-
-	return output, nil
-}
 
 // ProcessStreetSweepingByDay transforms street sweeping data into day-bucketed format.
 // This enables fast client-side color calculation by allowing iteration over only
@@ -407,76 +330,6 @@ func reduceLineStringCoords(coords interface{}) [][]float64 {
 	return nil
 }
 
-// ProcessStreetSweeping transforms street sweeping data (legacy GeoJSON format)
-func ProcessStreetSweeping(input *fetch.GeoJSON) (*ProcessedGeoJSON, error) {
-	if input == nil {
-		return nil, fmt.Errorf("nil input")
-	}
-
-	output := &ProcessedGeoJSON{
-		Type:     "FeatureCollection",
-		Features: make([]ProcessedFeature, 0, len(input.Features)),
-	}
-
-	for _, f := range input.Features {
-		props := make(map[string]interface{})
-
-		// Parse weekday to dayIndex
-		// Raw data uses abbreviated names like "Tues" or full names like "Tuesday"
-		if weekday, ok := f.Properties["weekday"].(string); ok {
-			if idx, found := parseDayIndex(weekday); found {
-				props["dayIndex"] = idx
-			}
-		}
-		// Also check fullname field which has full day names
-		if _, ok := props["dayIndex"]; !ok {
-			if fullname, ok := f.Properties["fullname"].(string); ok {
-				if idx, found := parseDayIndex(fullname); found {
-					props["dayIndex"] = idx
-				}
-			}
-		}
-
-		// Parse fromhour to startMin (minutes since midnight)
-		// Raw data has hours as string integers like "5", "12", "18"
-		fromHour := extractHour(f.Properties["fromhour"])
-		if fromHour >= 0 {
-			props["startMin"] = fromHour * 60
-		}
-
-		// Parse tohour to endMin (minutes since midnight)
-		toHour := extractHour(f.Properties["tohour"])
-		if toHour >= 0 {
-			props["endMin"] = toHour * 60
-		}
-
-		// Keep street name (try multiple field names)
-		if name, ok := f.Properties["corridor"].(string); ok && name != "" {
-			props["streetName"] = name
-		} else if name, ok := f.Properties["street_name"].(string); ok && name != "" {
-			props["streetName"] = name
-		} else if name, ok := f.Properties["streetname"].(string); ok && name != "" {
-			props["streetName"] = name
-		}
-
-		// Keep side (L/R)
-		if side, ok := f.Properties["cnnrightleft"].(string); ok {
-			props["side"] = side
-		}
-
-		// Process geometry with reduced precision
-		geom := reduceGeometryPrecision(f.Geometry)
-
-		output.Features = append(output.Features, ProcessedFeature{
-			Type:       "Feature",
-			Geometry:   geom,
-			Properties: props,
-		})
-	}
-
-	return output, nil
-}
-
 // extractHour extracts hour value from various formats (string int, float, int)
 func extractHour(v interface{}) int {
 	switch val := v.(type) {
@@ -500,90 +353,6 @@ func extractHour(v interface{}) int {
 		}
 	}
 	return -1
-}
-
-// ProcessParkingMeters transforms parking meter data from JSON to GeoJSON
-func ProcessParkingMeters(input []fetch.ParkingMeter) (*ProcessedGeoJSON, error) {
-	if input == nil {
-		return nil, fmt.Errorf("nil input")
-	}
-
-	output := &ProcessedGeoJSON{
-		Type:     "FeatureCollection",
-		Features: make([]ProcessedFeature, 0, len(input)),
-	}
-
-	for _, m := range input {
-		// Parse coordinates
-		lng, err1 := strconv.ParseFloat(m.Longitude, 64)
-		lat, err2 := strconv.ParseFloat(m.Latitude, 64)
-		if err1 != nil || err2 != nil {
-			continue // Skip invalid coordinates
-		}
-
-		props := make(map[string]interface{})
-		props["streetName"] = m.StreetName
-		props["rates"] = m.Rates
-		props["active"] = m.ActiveMeterFlag == "Y"
-		props["meterType"] = m.MeterType
-
-		geom := ProcessedGeometry{
-			Type:        "Point",
-			Coordinates: []float64{roundCoord(lng), roundCoord(lat)},
-		}
-
-		output.Features = append(output.Features, ProcessedFeature{
-			Type:       "Feature",
-			Geometry:   geom,
-			Properties: props,
-		})
-	}
-
-	return output, nil
-}
-
-// ProcessBlueZones transforms accessible parking data
-func ProcessBlueZones(input *fetch.GeoJSON) (*ProcessedGeoJSON, error) {
-	if input == nil {
-		return nil, fmt.Errorf("nil input")
-	}
-
-	output := &ProcessedGeoJSON{
-		Type:     "FeatureCollection",
-		Features: make([]ProcessedFeature, 0, len(input.Features)),
-	}
-
-	for _, f := range input.Features {
-		props := make(map[string]interface{})
-
-		// Keep essential fields
-		if addr, ok := f.Properties["ADDRESS"].(string); ok {
-			props["address"] = addr
-		}
-		if detail, ok := f.Properties["SITEDETAIL"].(string); ok {
-			props["siteDetail"] = detail
-		}
-		if legend, ok := f.Properties["LEGEND"].(string); ok {
-			props["legend"] = legend
-		}
-		if length, ok := f.Properties["SPACELENGTH"]; ok {
-			props["spaceLength"] = length
-		}
-		if status, ok := f.Properties["STATUS_CODE"].(string); ok {
-			props["statusCode"] = status
-		}
-
-		// Process geometry with reduced precision
-		geom := reduceGeometryPrecision(f.Geometry)
-
-		output.Features = append(output.Features, ProcessedFeature{
-			Type:       "Feature",
-			Geometry:   geom,
-			Properties: props,
-		})
-	}
-
-	return output, nil
 }
 
 // parseDayIndex converts day name to index (0=Sunday, 6=Saturday)
@@ -660,57 +429,6 @@ func parseTimeToMinutes(timeStr string) int {
 // roundCoord rounds a coordinate to 6 decimal places (~0.1m precision)
 func roundCoord(coord float64) float64 {
 	return math.Round(coord*1000000) / 1000000
-}
-
-// reduceGeometryPrecision reduces coordinate precision in geometry
-func reduceGeometryPrecision(geom fetch.Geometry) ProcessedGeometry {
-	output := ProcessedGeometry{Type: geom.Type}
-
-	switch geom.Type {
-	case "Point":
-		if coords, ok := geom.Coordinates.([]interface{}); ok && len(coords) >= 2 {
-			lng := toFloat64(coords[0])
-			lat := toFloat64(coords[1])
-			output.Coordinates = []float64{roundCoord(lng), roundCoord(lat)}
-		}
-
-	case "LineString":
-		if coords, ok := geom.Coordinates.([]interface{}); ok {
-			newCoords := make([][]float64, 0, len(coords))
-			for _, c := range coords {
-				if pt, ok := c.([]interface{}); ok && len(pt) >= 2 {
-					lng := toFloat64(pt[0])
-					lat := toFloat64(pt[1])
-					newCoords = append(newCoords, []float64{roundCoord(lng), roundCoord(lat)})
-				}
-			}
-			output.Coordinates = newCoords
-		}
-
-	case "Polygon":
-		if rings, ok := geom.Coordinates.([]interface{}); ok {
-			newRings := make([][][]float64, 0, len(rings))
-			for _, ring := range rings {
-				if coords, ok := ring.([]interface{}); ok {
-					newRing := make([][]float64, 0, len(coords))
-					for _, c := range coords {
-						if pt, ok := c.([]interface{}); ok && len(pt) >= 2 {
-							lng := toFloat64(pt[0])
-							lat := toFloat64(pt[1])
-							newRing = append(newRing, []float64{roundCoord(lng), roundCoord(lat)})
-						}
-					}
-					newRings = append(newRings, newRing)
-				}
-			}
-			output.Coordinates = newRings
-		}
-
-	default:
-		output.Coordinates = geom.Coordinates
-	}
-
-	return output
 }
 
 // toFloat64 converts interface{} to float64

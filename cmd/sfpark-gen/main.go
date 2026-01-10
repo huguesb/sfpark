@@ -1,11 +1,12 @@
 // sfpark-gen: CLI tool to fetch and pre-process SF parking data
 //
 // This tool fetches data from DataSF and SFMTA APIs, processes it to reduce
-// size and enable faster client-side rendering, then writes JSON files.
+// size and enable faster client-side rendering, then writes a slim JSON file.
 //
-// Produces two formats:
-//   - data.json / data.json.gz: Slim format with minimal keys (recommended)
-//   - data-geojson.json / data-geojson.json.gz: Standard GeoJSON format (compatibility)
+// Output: data.json / data.json.gz
+//   - Slim format with minimal keys for smallest payload
+//   - Day-bucketed street sweeping for fast client-side color calculation
+//   - Pre-parsed integers (dayIndex, startMin, endMin) for O(1) comparisons
 //
 // The output format is documented in docs/DATA_FORMAT.md
 //
@@ -32,13 +33,6 @@ type SlimOutput struct {
 	Version     int                    `json:"v"`
 	GeneratedAt string                 `json:"t"`
 	Layers      map[string]interface{} `json:"l"`
-}
-
-// GeoJSONOutput is the top-level structure for the GeoJSON format.
-type GeoJSONOutput struct {
-	Version     int                    `json:"version"`
-	GeneratedAt string                 `json:"generated_at"`
-	Layers      map[string]interface{} `json:"layers"`
 }
 
 func main() {
@@ -68,7 +62,6 @@ func main() {
 	// Process to slim format
 	log.Println("Processing data (slim format)...")
 	slimLayers := make(map[string]interface{})
-	geojsonLayers := make(map[string]interface{})
 
 	// Process street sweeping (day-bucketed format for fast client-side processing)
 	if results.StreetSweeping != nil {
@@ -90,11 +83,6 @@ func main() {
 			}
 			log.Printf("  streetSweeping: %d total features (bucketed by day)", totalFeatures)
 		}
-
-		geojson, err := process.ProcessStreetSweeping(results.StreetSweeping)
-		if err == nil {
-			geojsonLayers["streetSweeping"] = geojson
-		}
 	}
 
 	// Process parking meters
@@ -105,11 +93,6 @@ func main() {
 		} else {
 			slimLayers["pm"] = slim.Features
 			log.Printf("  parkingMeters: %d features", len(slim.Features))
-		}
-
-		geojson, err := process.ProcessParkingMeters(results.ParkingMeters)
-		if err == nil {
-			geojsonLayers["parkingMeters"] = geojson
 		}
 	}
 
@@ -122,11 +105,6 @@ func main() {
 			slimLayers["rpp"] = slim.Features
 			log.Printf("  rppZones: %d zone polygons", len(slim.Features))
 		}
-
-		geojson, err := process.ProcessRPPZones(results.ParkingRegulations)
-		if err == nil {
-			geojsonLayers["rppZones"] = geojson
-		}
 	}
 
 	// Process blue zones
@@ -137,11 +115,6 @@ func main() {
 		} else {
 			slimLayers["bz"] = slim.Features
 			log.Printf("  blueZones: %d features", len(slim.Features))
-		}
-
-		geojson, err := process.ProcessBlueZones(results.BlueZones)
-		if err == nil {
-			geojsonLayers["blueZones"] = geojson
 		}
 	}
 
@@ -156,26 +129,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to write slim format: %v", err)
 	}
-	log.Printf("  Slim: %s (%.1f KB, gzip: %.1f KB)", slimPath, slimSize, slimGzSize)
-
-	// Write GeoJSON format
-	geojsonOutput := GeoJSONOutput{
-		Version:     1,
-		GeneratedAt: generatedAt,
-		Layers:      geojsonLayers,
-	}
-	geojsonPath := *outputBase + "-geojson.json"
-	geojsonSize, geojsonGzSize, err := writeJSONGzip(geojsonPath, geojsonOutput, *pretty)
-	if err != nil {
-		log.Fatalf("Failed to write GeoJSON format: %v", err)
-	}
-	log.Printf("  GeoJSON: %s (%.1f KB, gzip: %.1f KB)", geojsonPath, geojsonSize, geojsonGzSize)
+	log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB)", slimPath, slimSize, slimGzSize)
 
 	elapsed := time.Since(startTime)
 	log.Printf("Success! Generated in %v", elapsed)
-	fmt.Printf("Generated:\n")
-	fmt.Printf("  %s.gz (%.1f KB)\n", slimPath, slimGzSize)
-	fmt.Printf("  %s.gz (%.1f KB)\n", geojsonPath, geojsonGzSize)
+	fmt.Printf("Generated: %s.gz (%.1f KB)\n", slimPath, slimGzSize)
 }
 
 // writeJSONGzip writes JSON to file and creates a gzipped version

@@ -70,6 +70,35 @@ function getPooledSweepingStyle(color, zoomBucket) {
     return SWEEPING_STYLE_POOL[key] || SWEEPING_STYLE_POOL[`#808080_${zoomBucket}`];
 }
 
+// ============================================================================
+// On-demand formatting helpers (called only when popup opens, not for all 38K features)
+// ============================================================================
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Format day index to weekday name
+ * @param {number} dayIndex 0-6 (Sunday-Saturday)
+ * @returns {string} Weekday name or empty string
+ */
+function formatDayName(dayIndex) {
+    return DAY_NAMES[dayIndex] ?? '';
+}
+
+/**
+ * Format minutes since midnight to human-readable time
+ * @param {number} minutes Minutes since midnight
+ * @returns {string} Formatted time like "9AM" or "6PM"
+ */
+function formatTime(minutes) {
+    if (minutes === undefined || minutes === null) return '';
+    const hour = Math.floor(minutes / 60);
+    if (hour === 0) return '12AM';
+    if (hour === 12) return '12PM';
+    if (hour < 12) return `${hour}AM`;
+    return `${hour - 12}PM`;
+}
+
 export class LayerManager {
     constructor(map, dataLoader) {
         this.map = map;
@@ -841,16 +870,22 @@ export class LayerManager {
 
     /**
      * Create popup for street sweeping
+     * Derives human-readable values on-demand from integer properties
      * @param {Object} props Feature properties
      * @returns {string} HTML content
      */
     createSweepingPopup(props) {
+        const day = formatDayName(props.dayIndex);
+        const fromHour = formatTime(props.startMin);
+        const toHour = formatTime(props.endMin);
+        const timeRange = fromHour || toHour ? `${fromHour} - ${toHour}` : '';
+
         return `
             <div class="popup-content">
                 <h3>Street Cleaning</h3>
                 ${props.streetName ? `<p><strong>Street:</strong> ${props.streetName}</p>` : ''}
-                ${props.weekday ? `<p><strong>Day:</strong> ${props.weekday}</p>` : ''}
-                ${props.fromhour || props.tohour ? `<p><strong>Time:</strong> ${props.fromhour || ''} - ${props.tohour || ''}</p>` : ''}
+                ${day ? `<p><strong>Day:</strong> ${day}</p>` : ''}
+                ${timeRange ? `<p><strong>Time:</strong> ${timeRange}</p>` : ''}
             </div>
         `;
     }
@@ -875,6 +910,10 @@ export class LayerManager {
     /**
      * Create compact popup for street features (sweeping, blue zones)
      * Single-line dense format with color bar, matching zone popup style
+     *
+     * Note: For street sweeping, human-readable day/time values are derived
+     * on-demand here (not pre-computed) to avoid 114K string allocations.
+     *
      * @param {string} layerName Name of the layer
      * @param {Object} props Feature properties
      * @param {string} color Feature color for the left border
@@ -883,9 +922,10 @@ export class LayerManager {
     createCompactStreetPopup(layerName, props, color) {
         if (layerName === 'streetSweeping') {
             const streetName = props.streetName || 'Street Cleaning';
-            const day = props.weekday || '';
-            const fromHour = props.fromhour || '';
-            const toHour = props.tohour || '';
+            // Derive human-readable values on-demand (not pre-stored)
+            const day = formatDayName(props.dayIndex);
+            const fromHour = formatTime(props.startMin);
+            const toHour = formatTime(props.endMin);
             const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
             const side = props.side === 'L' ? 'Left' : props.side === 'R' ? 'Right' : '';
 
