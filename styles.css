@@ -35,6 +35,14 @@ body {
     z-index: 0;
 }
 
+/* Move Leaflet zoom controls to bottom right */
+.leaflet-top.leaflet-left {
+    top: auto;
+    left: auto;
+    bottom: 16px;
+    right: 16px;
+}
+
 /* Loading Overlay */
 .loading-overlay {
     position: fixed;
@@ -79,7 +87,8 @@ body {
 #search-container {
     position: absolute;
     top: 10px;
-    left: 10px;
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 1000;
     width: 400px;
     max-width: calc(100vw - 20px);
@@ -203,11 +212,11 @@ body {
 /* Desktop: Sidebar */
 @media (min-width: 768px) {
     .control-panel {
-        top: 90px;
+        top: 180px;
         right: 10px;
         bottom: auto;
         width: 320px;
-        max-height: calc(100vh - 106px);
+        max-height: calc(100vh - 196px);
         border-radius: 12px;
         transform: none;
     }
@@ -629,40 +638,47 @@ body {
     border-radius: 12px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.15);
     padding: 12px 20px;
+    min-width: 300px;
 }
 
 .smart-controls-inner {
     display: flex;
-    align-items: center;
-    gap: 20px;
+    flex-direction: column;
+    gap: 12px;
 }
 
-.control-group {
+.control-row {
     display: flex;
     align-items: center;
     gap: 8px;
 }
 
-.control-group label {
+.control-row label {
     font-size: 14px;
     font-weight: 500;
     color: var(--text-primary);
     white-space: nowrap;
 }
 
-.control-group select {
+.control-row select,
+.control-row input[type="time"] {
     padding: 6px 12px;
     font-size: 14px;
     border: 1px solid var(--border-color);
     border-radius: 6px;
     background: white;
     cursor: pointer;
-    min-width: 150px;
 }
 
-.control-group select:focus {
+.control-row select:focus,
+.control-row input[type="time"]:focus {
     outline: none;
     border-color: var(--primary-color);
+}
+
+#rpp-zone-select {
+    flex: 1;
+    min-width: 150px;
 }
 
 .view-toggle-btn {
@@ -676,6 +692,7 @@ body {
     cursor: pointer;
     transition: background-color 0.2s;
     white-space: nowrap;
+    width: 100%;
 }
 
 .view-toggle-btn:hover {
@@ -686,14 +703,61 @@ body {
     transform: translateY(1px);
 }
 
+/* Time Controls */
+.time-controls {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+}
+
+.current-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+}
+
+.time-label {
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+#current-time-display {
+    color: var(--text-primary);
+    font-weight: 500;
+}
+
+.predict-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.predict-time label {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-primary);
+}
+
+#predict-day {
+    min-width: 110px;
+}
+
+#predict-time {
+    min-width: 100px;
+}
+
 /* Responsive adjustments */
 @media (max-width: 768px) {
     #search-container {
         top: 5px;
-        left: 5px;
-        right: 5px;
-        width: auto;
-        max-width: none;
+        left: 50%;
+        transform: translateX(-50%);
+        width: calc(100vw - 10px);
+        max-width: 400px;
     }
 
     .smart-controls {
@@ -701,23 +765,31 @@ body {
         left: 5px;
         right: 5px;
         padding: 10px;
-    }
-
-    .smart-controls-inner {
-        flex-direction: column;
-        gap: 10px;
-        align-items: stretch;
-    }
-
-    .control-group {
-        flex-direction: column;
-        align-items: stretch;
-        gap: 4px;
-    }
-
-    .control-group select {
         min-width: 0;
+    }
+
+    .leaflet-top.leaflet-left {
+        bottom: 80px;
+        right: 10px;
+    }
+
+    .control-row {
+        flex-wrap: wrap;
+    }
+
+    #rpp-zone-select {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .predict-time {
         width: 100%;
+    }
+
+    #predict-day,
+    #predict-time {
+        flex: 1;
+        min-width: 80px;
     }
 }
 

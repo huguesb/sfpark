@@ -9,9 +9,13 @@ export class SmartViewController {
         this.uiController = uiController;
         this.currentMode = 'simple';  // 'simple' or 'detailed'
         this.selectedZone = null;
+        this.predictedDay = null;  // null = use current day
+        this.predictedTime = null;  // null = use current time
 
         this.initializeControls();
         this.initializeSmartColors();
+        this.updateCurrentTimeDisplay();
+        this.startTimeUpdateInterval();
     }
 
     /**
@@ -23,16 +27,36 @@ export class SmartViewController {
         controlPanel.className = 'smart-controls';
         controlPanel.innerHTML = `
             <div class="smart-controls-inner">
-                <div class="control-group">
+                <div class="control-row">
                     <label for="rpp-zone-select">Permit Zone(s):</label>
                     <select id="rpp-zone-select">
                         ${this.generateZoneOptions()}
                     </select>
                 </div>
-                <div class="control-group">
+                <div class="control-row">
                     <button id="view-toggle" class="view-toggle-btn">
                         Switch to Detailed View
                     </button>
+                </div>
+                <div class="control-row time-controls">
+                    <div class="current-time">
+                        <span class="time-label">Now:</span>
+                        <span id="current-time-display">--</span>
+                    </div>
+                    <div class="predict-time">
+                        <label for="predict-day">Predict for:</label>
+                        <select id="predict-day">
+                            <option value="">Now</option>
+                            <option value="0">Sunday</option>
+                            <option value="1">Monday</option>
+                            <option value="2">Tuesday</option>
+                            <option value="3">Wednesday</option>
+                            <option value="4">Thursday</option>
+                            <option value="5">Friday</option>
+                            <option value="6">Saturday</option>
+                        </select>
+                        <input type="time" id="predict-time" value="12:00" />
+                    </div>
                 </div>
             </div>
         `;
@@ -40,22 +64,104 @@ export class SmartViewController {
         // Add to map
         document.getElementById('map').appendChild(controlPanel);
 
-        // Restore saved zone selection from localStorage
+        // Restore saved zone selection from localStorage, or default to "Show all"
         const savedZone = localStorage.getItem('sfpark-selected-zone');
+        const zoneSelect = document.getElementById('rpp-zone-select');
+
         if (savedZone !== null) {
-            document.getElementById('rpp-zone-select').value = savedZone;
-            // Store the zone (will be applied when layers load)
+            zoneSelect.value = savedZone;
             this.selectedZone = savedZone || null;
+        } else {
+            // Default to "Show all" (empty string) instead of "None"
+            zoneSelect.value = '';
+            this.selectedZone = null;
         }
 
         // Event listeners
-        document.getElementById('rpp-zone-select').addEventListener('change', (e) => {
+        zoneSelect.addEventListener('change', (e) => {
             this.setPermitZone(e.target.value);
         });
 
         document.getElementById('view-toggle').addEventListener('click', () => {
             this.toggleView();
         });
+
+        // Time prediction controls
+        const predictDay = document.getElementById('predict-day');
+        const predictTime = document.getElementById('predict-time');
+
+        // Always initialize to current time on page load (don't persist prediction)
+        const now = new Date();
+        const hours = String(now.getHours()).padStart(2, '0');
+        const minutes = String(now.getMinutes()).padStart(2, '0');
+        predictTime.value = `${hours}:${minutes}`;
+        predictDay.value = '';  // Always start with "Now"
+
+        // Ensure predicted time is null on initialization
+        this.predictedDay = null;
+        this.predictedTime = null;
+
+        predictDay.addEventListener('change', (e) => {
+            this.setPredictedTime(e.target.value, predictTime.value);
+        });
+
+        predictTime.addEventListener('change', (e) => {
+            this.setPredictedTime(predictDay.value, e.target.value);
+        });
+    }
+
+    /**
+     * Set predicted time for smart view
+     * @param {string} dayValue Day of week (0-6) or empty for current
+     * @param {string} timeValue Time in HH:MM format
+     */
+    setPredictedTime(dayValue, timeValue) {
+        if (dayValue === '') {
+            // Reset to current time
+            this.predictedDay = null;
+            this.predictedTime = null;
+        } else {
+            this.predictedDay = parseInt(dayValue);
+            this.predictedTime = timeValue;
+        }
+
+        console.log(`Predicted time set: ${dayValue === '' ? 'Now' : `Day ${this.predictedDay}, ${this.predictedTime}`}`);
+
+        // Refresh street sweeping colors with new prediction
+        this.refreshStreetSweeping();
+    }
+
+    /**
+     * Update current time display
+     */
+    updateCurrentTimeDisplay() {
+        const display = document.getElementById('current-time-display');
+        if (!display) return;
+
+        const now = new Date();
+        const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const dayName = days[now.getDay()];
+        const hours = now.getHours();
+        const minutes = now.getMinutes();
+        const ampm = hours >= 12 ? 'PM' : 'AM';
+        const displayHours = hours % 12 || 12;
+        const displayMinutes = minutes < 10 ? '0' + minutes : minutes;
+
+        display.textContent = `${dayName} ${displayHours}:${displayMinutes} ${ampm}`;
+    }
+
+    /**
+     * Start interval to update current time display
+     */
+    startTimeUpdateInterval() {
+        // Update every minute
+        setInterval(() => {
+            this.updateCurrentTimeDisplay();
+            // If showing current time, refresh colors every minute
+            if (this.predictedDay === null && this.currentMode === 'simple') {
+                this.refreshStreetSweeping();
+            }
+        }, 60000);
     }
 
     /**
@@ -66,9 +172,9 @@ export class SmartViewController {
                        'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
                        'AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'HV'];
 
-        // First option: "None", second: "Show all", then individual zones
-        let html = '<option value="none">None</option>';
-        html += '<option value="">Show all</option>';
+        // First option: "Show all" (default), second: "None", then individual zones
+        let html = '<option value="">Show all</option>';
+        html += '<option value="none">None</option>';
         html += zones.map(z => `<option value="${z}">Zone ${z}</option>`).join('');
         return html;
     }
@@ -105,12 +211,25 @@ export class SmartViewController {
             return '#ffa500';  // Orange: No data
         }
 
-        const now = new Date();
-        const currentDay = this.getDayAbbrev(now.getDay());
-        const currentHour = now.getHours() * 100 + now.getMinutes();
-        const tomorrow = new Date(now);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const tomorrowDay = this.getDayAbbrev(tomorrow.getDay());
+        // Use predicted time if set, otherwise use current time
+        let currentDay, currentHour, tomorrowDay;
+
+        if (this.predictedDay !== null && this.predictedTime !== null) {
+            // Use predicted time
+            currentDay = this.getDayAbbrev(this.predictedDay);
+            const [hours, minutes] = this.predictedTime.split(':').map(Number);
+            currentHour = hours * 100 + minutes;
+            const nextDay = (this.predictedDay + 1) % 7;
+            tomorrowDay = this.getDayAbbrev(nextDay);
+        } else {
+            // Use current time
+            const now = new Date();
+            currentDay = this.getDayAbbrev(now.getDay());
+            currentHour = now.getHours() * 100 + now.getMinutes();
+            const tomorrow = new Date(now);
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            tomorrowDay = this.getDayAbbrev(tomorrow.getDay());
+        }
 
         // Parse sweeping day
         const sweepDay = weekday.substring(0, 3);
@@ -217,12 +336,9 @@ export class SmartViewController {
             const zone = sublayer.feature?.properties?.zone;
             const baseStyle = this.layerManager.getFeatureStyle('parkingRegulations', sublayer.feature);
 
-            // Determine if this zone should be visible
+            // Determine if this zone should be visible based on dropdown selection
             let shouldShow;
-            if (this.currentMode === 'detailed') {
-                // Detailed mode: always show all zones
-                shouldShow = true;
-            } else if (this.selectedZone === 'none') {
+            if (this.selectedZone === 'none') {
                 // "None" selected: hide all zones
                 shouldShow = false;
             } else if (!this.selectedZone) {
@@ -265,7 +381,7 @@ export class SmartViewController {
                 controlPanel.style.display = 'block';
             }
 
-            // Show all zones (remove filtering)
+            // Apply zone filter (respects dropdown selection)
             this.applyZoneFilter();
 
             // Re-color street sweeping with day-based colors
@@ -351,11 +467,18 @@ export class SmartViewController {
 
     /**
      * Initialize smart view (called on page load)
+     *
+     * Persistence strategy:
+     * - Permit zone selection: PERSISTED (localStorage)
+     * - Layer toggles: PERSISTED (localStorage)
+     * - Day filters: PERSISTED (localStorage)
+     * - View mode: ALWAYS starts in simple mode
+     * - Time prediction: ALWAYS starts with current time
      */
     async initializeSmartView() {
         console.log('Initializing smart view...');
 
-        // Start in simple mode
+        // Always start in simple mode (never persist view mode)
         this.currentMode = 'simple';
 
         // Hide control panel (layer checkboxes) in simple mode
