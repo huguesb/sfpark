@@ -136,8 +136,17 @@ export class UIController {
             e.stopPropagation();
         });
 
-        // Intercept scroll events inside dropdown to prevent map zoom
+        // Intercept scroll events inside dropdown to prevent map zoom/pan
         dropdown.addEventListener('wheel', (e) => {
+            e.stopPropagation();
+        }, { passive: true });
+
+        // Intercept touch events for mobile scrolling
+        dropdown.addEventListener('touchstart', (e) => {
+            e.stopPropagation();
+        }, { passive: true });
+
+        dropdown.addEventListener('touchmove', (e) => {
             e.stopPropagation();
         }, { passive: true });
 
