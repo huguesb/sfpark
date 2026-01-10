@@ -1,6 +1,13 @@
 /**
  * Data loader with dual caching (memory + localStorage)
- * Fetches parking data from DataSF APIs with offline fallback support
+ * Fetches pre-processed parking data from the proxy server.
+ *
+ * The proxy serves a single JSON file with all layers pre-processed:
+ * - Times pre-parsed to integers (no regex needed)
+ * - Coordinates reduced to 6 decimal places
+ * - RPP zones aggregated to convex hull polygons
+ *
+ * See docs/DATA_FORMAT.md for the full specification.
  */
 
 export class DataLoader {
@@ -8,9 +15,16 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v9'; // Increment to invalidate old cache
+        this.CACHE_VERSION = 'v10'; // Increment to invalidate old cache (v10 = pre-processed format)
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
+
+        // Pre-processed data endpoint (served by nginx with ETag caching)
+        // Browser automatically handles 304 Not Modified responses
+        this.PROXY_URL = '/data.json';
+
+        // Cached pre-processed data (all layers in one object)
+        this.preprocessedData = null;
 
         // Clear old version caches on init
         this.clearOldVersionCaches();
@@ -388,25 +402,71 @@ export class DataLoader {
     }
 
     /**
-     * Fetch parking regulations data from SFMTA ArcGIS API
+     * Fetch all pre-processed data from the proxy server
+     * @returns {Promise<Object>} Pre-processed data with all layers
+     */
+    async fetchPreprocessedData() {
+        // Check if already cached
+        if (this.preprocessedData) {
+            console.log('Using cached pre-processed data');
+            return this.preprocessedData;
+        }
+
+        console.log('Fetching pre-processed data from proxy...');
+        const startTime = performance.now();
+
+        try {
+            // Browser automatically handles ETag caching:
+            // - First request: 200 OK with data
+            // - Subsequent requests: sends If-None-Match header
+            // - If unchanged: 304 Not Modified (browser uses cached copy)
+            // - If changed: 200 OK with new data
+            const response = await this.fetchWithTimeout(this.PROXY_URL, 15000);
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
+
+            const data = await response.json();
+            this.preprocessedData = data;
+
+            const elapsed = (performance.now() - startTime).toFixed(0);
+            console.log(`✓ Pre-processed data loaded in ${elapsed}ms (version: ${data.version})`);
+
+            return data;
+        } catch (error) {
+            console.error('Failed to fetch pre-processed data:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Get a specific layer from pre-processed data
+     * @param {string} layerName Layer name (streetSweeping, parkingMeters, rppZones, blueZones)
+     * @returns {Promise<Object>} GeoJSON data for the layer
+     */
+    async getLayer(layerName) {
+        const data = await this.fetchPreprocessedData();
+        return data.layers[layerName] || null;
+    }
+
+    /**
+     * Fetch parking regulations data (RPP zones)
+     * Now uses pre-processed convex hull polygons from the proxy
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchParkingRegulations() {
-        // SFMTA ArcGIS REST API - time-limited parking with RPP exemptions
-        // Full dataset: ~6,400 features, aggregate into zone bounding boxes
-        // Using memory-only caching due to size (no localStorage)
+        const layer = await this.getLayer('rppZones');
+        if (layer) {
+            console.log(`✓ RPP zones: ${layer.features?.length || 0} zone polygons (pre-aggregated)`);
+            return layer;
+        }
+
+        // Fallback to direct API if proxy unavailable
+        console.warn('Falling back to direct API for parking regulations...');
         const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query';
-
-        // Build URL manually to avoid URLSearchParams encoding issues
-        const url = `${baseUrl}?` +
-            `where=1=1&` +
-            `outFields=OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS&` +
-            `f=geojson&` +
-            `resultRecordCount=10000`;  // Get all features
-
+        const url = `${baseUrl}?where=1=1&outFields=OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS&f=geojson&resultRecordCount=10000`;
         const rawData = await this.fetchWithCache('parkingRegulations', url);
-
-        // Aggregate street segments into zone bounding boxes
         return this.aggregateRPPZones(rawData);
     }
 
@@ -560,30 +620,54 @@ export class DataLoader {
 
     /**
      * Fetch street sweeping data
+     * Now uses pre-processed data with pre-parsed day/time integers
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchStreetSweeping() {
-        // Total: ~37,878 records - need higher limit!
+        const layer = await this.getLayer('streetSweeping');
+        if (layer) {
+            console.log(`✓ Street sweeping: ${layer.features?.length || 0} features (pre-processed)`);
+            return layer;
+        }
+
+        // Fallback to direct API if proxy unavailable
+        console.warn('Falling back to direct API for street sweeping...');
         const url = 'https://data.sfgov.org/resource/yhqp-riqs.geojson?$limit=50000';
         return this.fetchWithCache('streetSweeping', url);
     }
 
     /**
      * Fetch parking meters data
-     * @returns {Promise<Object>} JSON data (will be converted to GeoJSON)
+     * Now uses pre-processed GeoJSON data
+     * @returns {Promise<Object>} GeoJSON data
      */
     async fetchParkingMeters() {
-        // Total: ~38,356 records - need higher limit!
+        const layer = await this.getLayer('parkingMeters');
+        if (layer) {
+            console.log(`✓ Parking meters: ${layer.features?.length || 0} features (pre-processed)`);
+            return layer;
+        }
+
+        // Fallback to direct API if proxy unavailable
+        console.warn('Falling back to direct API for parking meters...');
         const url = 'https://data.sfgov.org/resource/8vzz-qzz9.json?$limit=50000';
         return this.fetchWithCache('parkingMeters', url);
     }
 
     /**
-     * Fetch blue zones (accessible parking) data from SFMTA ArcGIS API
+     * Fetch blue zones (accessible parking) data
+     * Now uses pre-processed data
      * @returns {Promise<Object>} GeoJSON data
      */
     async fetchBlueZones() {
-        // SFMTA ArcGIS REST API - accessible parking layer (layer 1)
+        const layer = await this.getLayer('blueZones');
+        if (layer) {
+            console.log(`✓ Blue zones: ${layer.features?.length || 0} features (pre-processed)`);
+            return layer;
+        }
+
+        // Fallback to direct API if proxy unavailable
+        console.warn('Falling back to direct API for blue zones...');
         const baseUrl = 'https://services.sfmta.com/arcgis/rest/services/Parking/parking/MapServer/1/query';
         const params = new URLSearchParams({
             where: '1=1',

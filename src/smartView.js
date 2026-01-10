@@ -391,10 +391,79 @@ export class SmartViewController {
 
     /**
      * Get smart date-aware color for street sweeping
+     *
+     * Uses pre-parsed integer values from the proxy (no regex parsing needed):
+     * - dayIndex: 0=Sunday, 1=Monday, ..., 6=Saturday
+     * - startMin: minutes since midnight (e.g., 540 = 9:00 AM)
+     * - endMin: minutes since midnight (e.g., 1080 = 6:00 PM)
+     *
+     * Falls back to string parsing for legacy data format.
+     *
      * @param {Object} props Feature properties
      * @returns {string} Color hex code
      */
     getSmartSweepingColor(props) {
+        // Check for pre-processed format (integers)
+        const hasPreparsed = typeof props.dayIndex === 'number' &&
+                             typeof props.startMin === 'number' &&
+                             typeof props.endMin === 'number';
+
+        if (hasPreparsed) {
+            return this.getSmartSweepingColorFast(props);
+        }
+
+        // Legacy format: parse strings (fallback for direct API data)
+        return this.getSmartSweepingColorLegacy(props);
+    }
+
+    /**
+     * Fast color calculation using pre-parsed integers
+     * ~10x faster than legacy string parsing
+     * @param {Object} props Feature properties with pre-parsed values
+     * @returns {string} Color hex code
+     */
+    getSmartSweepingColorFast(props) {
+        const { dayIndex, startMin, endMin } = props;
+
+        // Get current or predicted time as day index and minutes
+        let currentDayIndex, currentMinutes, tomorrowDayIndex;
+
+        if (this.predictedDay !== null && this.predictedTime !== null) {
+            currentDayIndex = this.predictedDay;
+            const [hours, minutes] = this.predictedTime.split(':').map(Number);
+            currentMinutes = hours * 60 + minutes;
+            tomorrowDayIndex = (this.predictedDay + 1) % 7;
+        } else {
+            const now = new Date();
+            currentDayIndex = now.getDay();
+            currentMinutes = now.getHours() * 60 + now.getMinutes();
+            tomorrowDayIndex = (currentDayIndex + 1) % 7;
+        }
+
+        // Check if sweeping is today
+        if (dayIndex === currentDayIndex) {
+            if (currentMinutes >= endMin) {
+                return '#00ff00';  // Green: Already happened today
+            } else {
+                return '#ff0000';  // Red: Happening today (upcoming or in progress)
+            }
+        }
+
+        // Check if sweeping is tomorrow morning (before noon)
+        if (dayIndex === tomorrowDayIndex && startMin < 720) {
+            return '#ffff00';  // Yellow: Tomorrow morning
+        }
+
+        return '#00ff00';  // Green: Not today or tomorrow morning
+    }
+
+    /**
+     * Legacy color calculation using string parsing
+     * Used as fallback when direct API data is used instead of proxy
+     * @param {Object} props Feature properties with string values
+     * @returns {string} Color hex code
+     */
+    getSmartSweepingColorLegacy(props) {
         const weekday = props.weekday;
         const fromHour = props.fromhour;
         const toHour = props.tohour;
@@ -407,14 +476,12 @@ export class SmartViewController {
         let currentDay, currentHour, tomorrowDay;
 
         if (this.predictedDay !== null && this.predictedTime !== null) {
-            // Use predicted time
             currentDay = this.getDayAbbrev(this.predictedDay);
             const [hours, minutes] = this.predictedTime.split(':').map(Number);
             currentHour = hours * 100 + minutes;
             const nextDay = (this.predictedDay + 1) % 7;
             tomorrowDay = this.getDayAbbrev(nextDay);
         } else {
-            // Use current time
             const now = new Date();
             currentDay = this.getDayAbbrev(now.getDay());
             currentHour = now.getHours() * 100 + now.getMinutes();
@@ -428,7 +495,6 @@ export class SmartViewController {
 
         // Check if sweeping is today
         if (sweepDay === currentDay) {
-            // Parse time range
             const sweepStart = this.parseTime(fromHour);
             const sweepEnd = this.parseTime(toHour);
 
@@ -446,7 +512,7 @@ export class SmartViewController {
         // Check if sweeping is tomorrow morning
         if (sweepDay === tomorrowDay) {
             const sweepStart = this.parseTime(fromHour);
-            if (sweepStart && sweepStart < 1200) {  // Before noon
+            if (sweepStart && sweepStart < 1200) {
                 return '#ffff00';  // Yellow: Tomorrow morning
             }
         }
@@ -456,13 +522,13 @@ export class SmartViewController {
 
     /**
      * Parse time string like "9AM" or "0930" to HHMM number
+     * Used for legacy data format fallback
      * @param {string} timeStr Time string
      * @returns {number|null} HHMM as number
      */
     parseTime(timeStr) {
         if (!timeStr) return null;
 
-        // Remove spaces
         timeStr = timeStr.trim();
 
         // Handle "9AM" format
@@ -471,7 +537,6 @@ export class SmartViewController {
             let hour = parseInt(match[1]);
             const meridiem = match[2].toUpperCase();
 
-            // Validate hour is in valid 12-hour range
             if (hour < 1 || hour > 12) return null;
 
             if (meridiem === 'PM' && hour !== 12) hour += 12;
@@ -485,7 +550,6 @@ export class SmartViewController {
             const num = parseInt(timeStr);
             const time = num < 100 ? num * 100 : num;
 
-            // Validate time is in valid range (0000-2359, with minutes 0-59)
             const hours = Math.floor(time / 100);
             const minutes = time % 100;
             if (hours > 23 || minutes > 59) return null;

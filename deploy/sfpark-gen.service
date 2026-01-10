@@ -1,0 +1,26 @@
+[Unit]
+Description=SF Park Data Generator
+Documentation=file:///opt/sfpark/docs/DATA_FORMAT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/sfpark/bin/sfpark-gen -output /var/www/sfpark/data.json
+User=www-data
+Group=www-data
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sfpark-gen
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/www/sfpark
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
