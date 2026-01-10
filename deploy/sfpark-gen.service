@@ -1,23 +1,11 @@
 [Unit]
 Description=SF Park Data Generator
 After=network-online.target
-Wants=network-online.target
 OnFailure=notify-failure@%n.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/apps/sfpark/sfpark-gen -output /srv/www/app.betakappaphi.com/sfpark/data -timeout 120s
-User=http
-Group=http
-
-# Logging
+User=builder
+ExecStart=/opt/apps/sfpark/refresh-data.sh
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=sfpark-gen
-
-# Security hardening
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/srv/www/app.betakappaphi.com/sfpark
-PrivateTmp=true

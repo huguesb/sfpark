@@ -1,15 +1,9 @@
 [Unit]
-Description=SF Park Data Generator Timer
+Description=SF Park Tile Generator Timer
 
 [Timer]
-# Run hourly with randomized delay to avoid thundering herd
 OnCalendar=hourly
 RandomizedDelaySec=300
-
-# Run shortly after boot if data is stale
-OnBootSec=2min
-
-# Persist timer across reboots
 Persistent=true
 
 [Install]
