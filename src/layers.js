@@ -278,12 +278,21 @@ export class LayerManager {
             const layerGroup = this.layerGroups.get(layerName);
             if (!layerGroup || !this.map.hasLayer(layerGroup)) continue;
 
-            layerGroup.eachLayer((layer) => {
-                if (layer.feature && !layer._isFiltered) {
-                    const style = this.getFeatureStyle(layerName, layer.feature);
-                    layer.setStyle(style);
-                }
-            });
+            // VectorGrid: just redraw - style function handles zoom
+            if (layerGroup.redraw && !layerGroup.eachLayer) {
+                layerGroup.redraw();
+                continue;
+            }
+
+            // Regular LayerGroup: update each feature's style
+            if (layerGroup.eachLayer) {
+                layerGroup.eachLayer((layer) => {
+                    if (layer.feature && !layer._isFiltered) {
+                        const style = this.getFeatureStyle(layerName, layer.feature);
+                        layer.setStyle(style);
+                    }
+                });
+            }
         }
     }
 
