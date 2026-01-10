@@ -8,6 +8,7 @@ import { GeolocationController } from './geolocation.js';
 import { DataLoader } from './dataLoader.js';
 import { LayerManager } from './layers.js';
 import { UIController } from './ui.js';
+import { SmartViewController } from './smartView.js';
 
 // Application state
 const app = {
@@ -15,7 +16,8 @@ const app = {
     geolocation: null,
     dataLoader: null,
     layerManager: null,
-    uiController: null
+    uiController: null,
+    smartView: null
 };
 
 /**
@@ -33,17 +35,16 @@ async function init() {
         app.dataLoader = new DataLoader();
         console.log('Data loader initialized');
 
-        // Initialize geolocation (disabled to avoid annoying prompt)
+        // Initialize geolocation (try non-blocking GPS centering)
         app.geolocation = new GeolocationController(app.map);
-        // Skip automatic location request - user can manually request via UI button
-        // const userLocation = await app.geolocation.requestLocation();
-        // if (userLocation) {
-        //     console.log('User location detected:', userLocation);
-        //     app.geolocation.startWatching();
-        // } else {
-        //     console.log('Using default SF center location');
-        // }
-        console.log('Using default SF center location');
+        // Non-blocking GPS request - will center if available, fail silently if not
+        app.geolocation.requestLocation().then(coords => {
+            if (coords) {
+                console.log('GPS location detected and centered');
+            } else {
+                console.log('GPS not available, using default SF center');
+            }
+        });
 
         // Initialize layer manager
         app.layerManager = new LayerManager(app.map, app.dataLoader);
@@ -58,11 +59,22 @@ async function init() {
         );
         console.log('UI controller initialized');
 
+        // Initialize smart view controller
+        app.smartView = new SmartViewController(
+            app.map,
+            app.layerManager,
+            app.uiController
+        );
+        console.log('Smart view controller initialized');
+
         // Start prefetching data in background (non-blocking)
         // Pass callback to enable checkboxes as data loads
         app.dataLoader.prefetchAllLayers((layerName, hasValidData) => {
             app.uiController.enableLayerCheckbox(layerName, hasValidData);
         });
+
+        // After prefetch starts, initialize smart view (loads street sweeping + RPP)
+        app.smartView.initializeSmartView();
 
         // Set up network status monitoring
         setupNetworkMonitoring();
