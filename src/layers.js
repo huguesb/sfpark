@@ -125,6 +125,15 @@ export class LayerManager {
         this.activeFilters = new Map(); // Stores active filters per layer
         this.viewportRefreshTimer = null; // Debounce timer for viewport updates
 
+        // Bind shared event handlers once (avoids per-feature closures)
+        // These handlers retrieve feature data from e.target.feature
+        this._onZoneClick = this._onZoneClick.bind(this);
+        this._onZoneMouseover = this._onZoneMouseover.bind(this);
+        this._onZoneMouseout = this._onZoneMouseout.bind(this);
+        this._onFeatureClick = this._onFeatureClick.bind(this);
+        this._onFeatureMouseover = this._onFeatureMouseover.bind(this);
+        this._onFeatureMouseout = this._onFeatureMouseout.bind(this);
+
         // Use a single custom pane for all data layers
         // This ensures Canvas renderer can properly handle hit testing across all features
         // Layer add order controls both rendering order and hit testing:
@@ -183,7 +192,13 @@ export class LayerManager {
         try {
             console.log('Refreshing street sweeping layer for new viewport...');
 
-            // Remove old layer safely
+            // IMPORTANT: Clear all sublayers and their event handlers before removing
+            // This prevents memory leaks from orphaned closures
+            if (streetSweepingLayer.clearLayers) {
+                streetSweepingLayer.clearLayers();
+            }
+
+            // Remove old layer from map
             if (this.map.hasLayer(streetSweepingLayer)) {
                 this.map.removeLayer(streetSweepingLayer);
             }
@@ -268,7 +283,13 @@ export class LayerManager {
 
         const layerGroup = this.layerGroups.get(layerName);
         if (layerGroup) {
+            // Clear sublayers and event handlers before removing to prevent memory leaks
+            if (layerGroup.clearLayers) {
+                layerGroup.clearLayers();
+            }
             this.map.removeLayer(layerGroup);
+            // Remove reference to allow garbage collection
+            this.layerGroups.delete(layerName);
         }
     }
 
@@ -314,12 +335,24 @@ export class LayerManager {
 
     /**
      * Filter features to only those within map bounds (with buffer)
+     * Buffer factor is zoom-dependent: smaller at low zoom to limit memory usage
      * @param {Object} data GeoJSON data
      * @param {L.LatLngBounds} bounds Map bounds
-     * @param {number} bufferFactor Buffer multiplier (1.5 = 50% extra on each side)
+     * @param {number} bufferFactor Buffer multiplier (default varies by zoom)
      * @returns {Object} Filtered GeoJSON
      */
-    filterByViewport(data, bounds, bufferFactor = 2.0) {
+    filterByViewport(data, bounds, bufferFactor = null) {
+        // Use zoom-dependent buffer: less buffer when zoomed out (more features visible)
+        if (bufferFactor === null) {
+            const zoom = this.map.getZoom();
+            if (zoom < 12) {
+                bufferFactor = 0.2;  // Minimal buffer when very zoomed out
+            } else if (zoom < 14) {
+                bufferFactor = 0.5;  // Small buffer at medium zoom
+            } else {
+                bufferFactor = 1.0;  // Normal buffer when zoomed in
+            }
+        }
         if (!data || !data.features || !bounds) return data;
 
         // Expand bounds by buffer factor
@@ -371,45 +404,54 @@ export class LayerManager {
         }
 
         // For street sweeping, transform coordinates to show both sides as parallel lines
+        // Cache offset coordinates on features to avoid recalculating on every viewport refresh
         if (layerName === 'streetSweeping' && processedData.features) {
-            console.log(`Offsetting ${processedData.features.length} street sweeping features...`);
-            let offsetCount = 0;
-            let skippedCount = 0;
-            processedData = {
-                ...processedData,
-                features: processedData.features
-                    .filter(feature => {
-                        // Skip features with null or missing geometry
-                        if (!feature.geometry || !feature.geometry.type) {
-                            skippedCount++;
-                            return false;
-                        }
-                        return true;
-                    })
-                    .map(feature => {
-                        if (feature.geometry.type === 'LineString') {
-                            const offsetCoords = this.offsetLineForSide(
-                                feature.geometry.coordinates,
-                                feature
-                            );
-                            // Check if coordinates actually changed
-                            const hasOffset = offsetCoords[0][0] !== feature.geometry.coordinates[0][0];
-                            if (hasOffset) offsetCount++;
-                            return {
-                                ...feature,
-                                geometry: {
-                                    ...feature.geometry,
-                                    coordinates: offsetCoords
-                                }
-                            };
-                        }
-                        return feature;
-                    })
-            };
-            if (skippedCount > 0) {
-                console.log(`Skipped ${skippedCount} features with null geometry`);
+            // Check if we already calculated offsets (cached on data object)
+            if (!data._offsetsCalculated) {
+                console.log(`Calculating offsets for ${data.features.length} street sweeping features (one-time)...`);
+                let offsetCount = 0;
+
+                for (const feature of data.features) {
+                    if (!feature.geometry || feature.geometry.type !== 'LineString') continue;
+
+                    // Calculate and cache offset coordinates on the feature
+                    const offsetCoords = this.offsetLineForSide(
+                        feature.geometry.coordinates,
+                        feature
+                    );
+
+                    // Store offset coords in a separate property (don't modify original)
+                    if (offsetCoords[0][0] !== feature.geometry.coordinates[0][0]) {
+                        feature._offsetCoords = offsetCoords;
+                        offsetCount++;
+                    }
+                }
+
+                data._offsetsCalculated = true;
+                console.log(`✓ Cached ${offsetCount} offset calculations`);
             }
-            console.log(`✓ Offset ${offsetCount} features (${(offsetCount/processedData.features.length*100).toFixed(1)}%)`);
+
+            // Filter out invalid features and apply cached offsets
+            const validFeatures = processedData.features.filter(f => f.geometry && f.geometry.type);
+
+            // Create lightweight wrapper using cached offset coords
+            processedData = {
+                type: processedData.type,
+                features: validFeatures.map(feature => {
+                    if (feature._offsetCoords) {
+                        // Use cached offset - create minimal geometry wrapper
+                        return {
+                            type: 'Feature',
+                            properties: feature.properties,
+                            geometry: {
+                                type: 'LineString',
+                                coordinates: feature._offsetCoords
+                            }
+                        };
+                    }
+                    return feature;
+                })
+            };
         }
 
         // Create GeoJSON layer with styling
@@ -735,101 +777,112 @@ export class LayerManager {
 
     /**
      * Add interactions (click, hover) to a feature
+     * Uses shared bound handlers instead of per-feature closures to save memory.
+     * Feature data is retrieved from e.target.feature in the handlers.
+     *
      * @param {string} layerName Name of the layer
      * @param {Object} feature GeoJSON feature
      * @param {L.Layer} layer Leaflet layer
      */
     addFeatureInteractions(layerName, feature, layer) {
+        // Store layerName on the layer for handler access (small string, not a closure)
+        layer._layerName = layerName;
+
         if (layerName === 'parkingRegulations') {
-            // Zones: Use click/tap for popup (works on mobile and desktop)
-            layer.on('click', (e) => {
-                console.log('Zone click event fired', feature.properties.z);
-
-                // Don't show popup for filtered-out zones
-                if (layer._isFiltered) {
-                    console.log('Zone is filtered, skipping popup');
-                    return;
-                }
-
-                // Get zone color for border styling (slim key: z=zone)
-                const zoneColor = this.getZoneColorByName(feature.properties.z);
-
-                // Create popup content with zone color
-                const content = this.createZoneHoverPopup(feature.properties, zoneColor);
-                console.log('Opening zone popup at', e.latlng);
-
-                const popup = L.popup({
-                    className: 'zone-popup',
-                    closeButton: true
-                })
-                    .setLatLng(e.latlng)
-                    .setContent(content);
-
-                // Use setTimeout to avoid potential timing issues with touch events
-                setTimeout(() => popup.openOn(this.map), 0);
-            });
-
-            // Simple hover highlight (desktop only, not critical for mobile)
-            layer.on('mouseover', () => {
-                if (!layer._isFiltered) {
-                    layer.setStyle({
-                        weight: 4,
-                        opacity: 1,
-                        fillOpacity: 0.4
-                    });
-                }
-            });
-
-            layer.on('mouseout', () => {
-                // Restore appropriate style based on filter state
-                const baseStyle = this.getFeatureStyle(layerName, feature);
-                if (layer._isFiltered) {
-                    layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
-                } else {
-                    layer.setStyle(baseStyle);
-                }
-            });
+            // Zones: click for popup, hover for highlight
+            layer.on('click', this._onZoneClick);
+            layer.on('mouseover', this._onZoneMouseover);
+            layer.on('mouseout', this._onZoneMouseout);
         } else {
-            // Other layers: Use click popup
-            layer.on('click', (e) => {
-                console.log('Street click event fired', layerName, feature.properties.streetName);
+            // Streets/blue zones: click for popup
+            layer.on('click', this._onFeatureClick);
 
-                // Get feature color for the color bar
-                const featureColor = this.getFeatureStyle(layerName, feature).color;
-                const content = this.createCompactStreetPopup(layerName, feature.properties, featureColor);
+            // Skip hover effects for street sweeping at low zoom (not visible anyway)
+            const zoom = this.map.getZoom();
+            if (layerName !== 'streetSweeping' || zoom >= 15) {
+                layer.on('mouseover', this._onFeatureMouseover);
+                layer.on('mouseout', this._onFeatureMouseout);
+            }
+        }
+    }
 
-                const popup = L.popup({
-                    className: 'street-popup',
-                    closeButton: true
-                })
-                    .setLatLng(e.latlng)
-                    .setContent(content);
+    // =========================================================================
+    // Shared Event Handlers (bound once in constructor, no per-feature closures)
+    // =========================================================================
 
-                // Use setTimeout to avoid potential timing issues with touch events
-                setTimeout(() => popup.openOn(this.map), 0);
-            });
+    /** Handle zone click - show popup */
+    _onZoneClick(e) {
+        const layer = e.target;
+        if (layer._isFiltered) return;
 
-            // Add hover effect
-            layer.on('mouseover', () => {
-                // Don't highlight filtered-out features
-                if (!layer._isFiltered) {
-                    layer.setStyle({
-                        weight: 4,
-                        opacity: 1,
-                        fillOpacity: 0.4
-                    });
-                }
-            });
+        const feature = layer.feature;
+        const zoneColor = this.getZoneColorByName(feature.properties.z);
+        const content = this.createZoneHoverPopup(feature.properties, zoneColor);
 
-            layer.on('mouseout', () => {
-                // Restore appropriate style based on filter state
-                const baseStyle = this.getFeatureStyle(layerName, feature);
-                if (layer._isFiltered) {
-                    layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
-                } else {
-                    layer.setStyle(baseStyle);
-                }
-            });
+        const popup = L.popup({ className: 'zone-popup', closeButton: true })
+            .setLatLng(e.latlng)
+            .setContent(content);
+
+        setTimeout(() => popup.openOn(this.map), 0);
+    }
+
+    /** Handle zone mouseover - highlight */
+    _onZoneMouseover(e) {
+        const layer = e.target;
+        if (!layer._isFiltered) {
+            layer.setStyle({ weight: 4, opacity: 1, fillOpacity: 0.4 });
+        }
+    }
+
+    /** Handle zone mouseout - restore style */
+    _onZoneMouseout(e) {
+        const layer = e.target;
+        const feature = layer.feature;
+        const layerName = layer._layerName;
+        const baseStyle = this.getFeatureStyle(layerName, feature);
+
+        if (layer._isFiltered) {
+            layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
+        } else {
+            layer.setStyle(baseStyle);
+        }
+    }
+
+    /** Handle street/feature click - show popup */
+    _onFeatureClick(e) {
+        const layer = e.target;
+        const feature = layer.feature;
+        const layerName = layer._layerName;
+
+        const featureColor = this.getFeatureStyle(layerName, feature).color;
+        const content = this.createCompactStreetPopup(layerName, feature.properties, featureColor);
+
+        const popup = L.popup({ className: 'street-popup', closeButton: true })
+            .setLatLng(e.latlng)
+            .setContent(content);
+
+        setTimeout(() => popup.openOn(this.map), 0);
+    }
+
+    /** Handle street/feature mouseover - highlight */
+    _onFeatureMouseover(e) {
+        const layer = e.target;
+        if (!layer._isFiltered) {
+            layer.setStyle({ weight: 4, opacity: 1, fillOpacity: 0.4 });
+        }
+    }
+
+    /** Handle street/feature mouseout - restore style */
+    _onFeatureMouseout(e) {
+        const layer = e.target;
+        const feature = layer.feature;
+        const layerName = layer._layerName;
+        const baseStyle = this.getFeatureStyle(layerName, feature);
+
+        if (layer._isFiltered) {
+            layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
+        } else {
+            layer.setStyle(baseStyle);
         }
     }
 
