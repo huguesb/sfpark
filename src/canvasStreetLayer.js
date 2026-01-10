@@ -244,22 +244,20 @@ export class CanvasStreetLayer extends L.Layer {
         // Style canvas
         this._canvas.style.position = 'absolute';
         this._canvas.style.pointerEvents = 'auto';
-        this._canvas.style.zIndex = '450'; // Above tiles, below controls
 
-        // Add directly to map container for fixed positioning
-        map.getContainer().appendChild(this._canvas);
+        // Add to overlayPane (z-index 400) so popups (z-index 700) appear above
+        // We handle pan/zoom transforms manually to keep coordinates consistent
+        map.getPane('overlayPane').appendChild(this._canvas);
 
         // Set initial size
         this._resize();
 
-        // Bind event handlers for smooth pan/zoom
-        map.on('movestart', this._onMoveStart, this);
-        map.on('move', this._onMove, this);
+        // Since we're in overlayPane, Leaflet handles pan/zoom transforms automatically
+        // We just need to reposition canvas and redraw when movement ends
         map.on('moveend', this._onMoveEnd, this);
-        map.on('zoomanim', this._onZoomAnim, this);
         map.on('resize', this._resize, this);
 
-        // Click handler for popups - use map click to avoid coordinate issues
+        // Click handler for popups
         map.on('click', this._onMapClick, this);
 
         // Hover handler
@@ -274,10 +272,7 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     onRemove(map) {
-        map.off('movestart', this._onMoveStart, this);
-        map.off('move', this._onMove, this);
         map.off('moveend', this._onMoveEnd, this);
-        map.off('zoomanim', this._onZoomAnim, this);
         map.off('resize', this._resize, this);
         map.off('click', this._onMapClick, this);
 
@@ -295,57 +290,23 @@ export class CanvasStreetLayer extends L.Layer {
         const size = this._map.getSize();
         this._canvas.width = size.x;
         this._canvas.height = size.y;
-        this._canvas.style.top = '0';
-        this._canvas.style.left = '0';
+        this._positionCanvas();
         this._render();
-    }
-
-    _onMoveStart() {
-        // Record the reference point for calculating pan offset
-        this._panStart = this._map.getCenter();
-        this._panStartPx = this._map.latLngToContainerPoint(this._panStart);
-    }
-
-    _onMove() {
-        // During drag, translate canvas to follow the map
-        if (!this._panStart) return;
-
-        const currentPx = this._map.latLngToContainerPoint(this._panStart);
-        const dx = currentPx.x - this._panStartPx.x;
-        const dy = currentPx.y - this._panStartPx.y;
-
-        this._canvas.style.transform = `translate(${dx}px, ${dy}px)`;
     }
 
     _onMoveEnd() {
-        // Reset transform and redraw at final position
-        this._canvas.style.transform = '';
-        this._panStart = null;
+        // Reposition canvas and redraw after pan/zoom
+        // Note: During drag, Leaflet transforms the overlayPane via CSS, so our
+        // canvas moves with it. This can cause edges to be clipped until redraw.
+        this._positionCanvas();
         this._render();
     }
 
-    _onZoomAnim(e) {
-        // During zoom animation, scale and translate canvas to match
-        const map = this._map;
-        const scale = map.getZoomScale(e.zoom, this._lastZoom);
-        const center = e.center;
-
-        // Calculate where the zoom center moves to
-        const centerPx = map.latLngToContainerPoint(center);
-        const newCenterPx = map._latLngToNewLayerPoint(center, e.zoom, e.center);
-        const offset = centerPx.subtract(newCenterPx);
-
-        // Combine pan offset if we were also panning
-        let dx = 0, dy = 0;
-        if (this._panStart) {
-            const panPx = map.latLngToContainerPoint(this._panStart);
-            dx = panPx.x - this._panStartPx.x;
-            dy = panPx.y - this._panStartPx.y;
-        }
-
-        const origin = map.latLngToContainerPoint(center);
-        this._canvas.style.transformOrigin = `${origin.x}px ${origin.y}px`;
-        this._canvas.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+    _positionCanvas() {
+        // Position canvas at the layer origin point
+        // This aligns our layer-coordinate drawing with Leaflet's transform system
+        const topLeft = this._map.containerPointToLayerPoint([0, 0]);
+        L.DomUtil.setPosition(this._canvas, topLeft);
     }
 
     // =========================================================================
@@ -358,9 +319,6 @@ export class CanvasStreetLayer extends L.Layer {
         const ctx = this._ctx;
         const map = this._map;
         const bounds = map.getBounds();
-
-        // Track zoom level for smooth zoom scaling
-        this._lastZoom = map.getZoom();
 
         // Clear canvas
         ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
@@ -426,18 +384,21 @@ export class CanvasStreetLayer extends L.Layer {
      */
     _drawBatch(ctx, segments, color) {
         const map = this._map;
+        // Get offset to convert layer points to canvas coordinates
+        const offset = map.containerPointToLayerPoint([0, 0]);
 
         ctx.strokeStyle = color;
         ctx.beginPath();
 
         for (const seg of segments) {
             const coords = seg.coords;
-            const first = map.latLngToContainerPoint([coords[0][1], coords[0][0]]);
-            ctx.moveTo(first.x, first.y);
+            // Use layer coordinates, offset by canvas position
+            const first = map.latLngToLayerPoint([coords[0][1], coords[0][0]]);
+            ctx.moveTo(first.x - offset.x, first.y - offset.y);
 
             for (let i = 1; i < coords.length; i++) {
-                const pt = map.latLngToContainerPoint([coords[i][1], coords[i][0]]);
-                ctx.lineTo(pt.x, pt.y);
+                const pt = map.latLngToLayerPoint([coords[i][1], coords[i][0]]);
+                ctx.lineTo(pt.x - offset.x, pt.y - offset.y);
             }
         }
 
@@ -464,7 +425,12 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     _onMouseMove(e) {
-        const segment = this._hitTest(e.offsetX, e.offsetY);
+        // Convert canvas offset to container point, accounting for pane position
+        const panePos = this._map.getPane('overlayPane')._leaflet_pos || { x: 0, y: 0 };
+        const containerX = e.offsetX + panePos.x + this._canvas._leaflet_pos.x;
+        const containerY = e.offsetY + panePos.y + this._canvas._leaflet_pos.y;
+
+        const segment = this._hitTest(containerX, containerY);
         this._canvas.style.cursor = segment ? 'pointer' : '';
     }
 
