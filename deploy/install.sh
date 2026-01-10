@@ -7,23 +7,33 @@
 #   - sfpark-gen.service (symlinked to /etc/systemd/system/)
 #   - sfpark-gen.timer (symlinked to /etc/systemd/system/)
 #   - nginx.conf (included by vhost via: include /opt/apps/*/nginx.conf;)
+#   - Static assets (index.html, styles.css, src/)
 #
-# Data output goes to /srv/www/app.betakappaphi.com/sfpark/
+# Web content goes to /srv/www/app.betakappaphi.com/sfpark/
 
 set -euo pipefail
 
 APP_DIR="/opt/apps/sfpark"
-DATA_DIR="/srv/www/app.betakappaphi.com/sfpark"
+WEB_DIR="/srv/www/app.betakappaphi.com/sfpark"
 
 echo "=== Installing sfpark ==="
 
 # Ensure binary is executable
 chmod 755 "$APP_DIR/sfpark-gen"
 
-# Create data directory
-echo "Creating data directory..."
-mkdir -p "$DATA_DIR"
-chown http:http "$DATA_DIR"
+# Create web directory
+echo "Creating web directory..."
+mkdir -p "$WEB_DIR"
+
+# Copy static assets
+echo "Copying static assets..."
+cp "$APP_DIR/index.html" "$WEB_DIR/"
+cp "$APP_DIR/styles.css" "$WEB_DIR/"
+mkdir -p "$WEB_DIR/src"
+cp "$APP_DIR"/src/*.js "$WEB_DIR/src/"
+
+# Set ownership for web content (http user needs write access for generated data)
+chown -R http:http "$WEB_DIR"
 
 # Symlink systemd units (keeps originals in APP_DIR for easy updates)
 echo "Linking systemd units..."
@@ -43,9 +53,9 @@ echo "Generating initial data..."
 systemctl start sfpark-gen.service
 
 # Verify data was created
-if [[ -f "$DATA_DIR/data.json.gz" ]]; then
+if [[ -f "$WEB_DIR/data.json.gz" ]]; then
     echo "✓ Data generated successfully"
-    ls -lh "$DATA_DIR"/data*.json*
+    ls -lh "$WEB_DIR"/data*.json*
 else
     echo "✗ Data generation failed"
     exit 1
