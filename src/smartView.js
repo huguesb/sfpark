@@ -15,6 +15,21 @@ export class SmartViewController {
         this.initializeControls();
         this.initializeSmartColors();
         this.startTimeUpdateInterval();
+        this.listenForLayerRecreation();
+    }
+
+    /**
+     * Listen for layer recreation events (from viewport filtering)
+     * and refresh colors on the new layer
+     */
+    listenForLayerRecreation() {
+        window.addEventListener('sfpark:layerRecreated', (e) => {
+            if (e.detail?.layerName === 'streetSweeping' && this.currentMode === 'simple') {
+                console.log('Layer recreated, refreshing smart colors...');
+                // Small delay to ensure layer is fully added
+                setTimeout(() => this.refreshStreetSweeping(), 50);
+            }
+        });
     }
 
     /**

@@ -183,14 +183,46 @@ export class LayerManager {
     /**
      * Refresh layers that use viewport filtering
      * Called when map viewport changes
-     *
-     * NOTE: Viewport filtering disabled - Canvas renderer handles 38K features fine,
-     * and recreating layers on pan causes color sync issues with smart view.
      */
     refreshViewportFilteredLayers() {
-        // Disabled: Canvas renderer is efficient enough, and recreating layers
-        // on pan causes colors to get out of sync with smart view predictions
-        return;
+        // Only needed for large datasets on mobile
+        if (this._isRefreshing) return;
+
+        const streetSweepingLayer = this.layerGroups.get('streetSweeping');
+        if (!streetSweepingLayer) return;
+
+        const data = this.layers.get('streetSweeping');
+        if (!data || !data.features || data.features.length <= 10000) return;
+
+        this._isRefreshing = true;
+
+        try {
+            console.log('Refreshing street sweeping layer for new viewport...');
+
+            // Clear and remove old layer
+            if (streetSweepingLayer.clearLayers) {
+                streetSweepingLayer.clearLayers();
+            }
+            if (this.map.hasLayer(streetSweepingLayer)) {
+                this.map.removeLayer(streetSweepingLayer);
+            }
+
+            // Create new layer with updated viewport
+            const newLayer = this.createLayerGroup('streetSweeping', data);
+            this.layerGroups.set('streetSweeping', newLayer);
+            this.map.addLayer(newLayer);
+
+            // Notify SmartViewController to refresh colors on the new layer
+            // (dispatches custom event that SmartViewController listens for)
+            window.dispatchEvent(new CustomEvent('sfpark:layerRecreated', {
+                detail: { layerName: 'streetSweeping' }
+            }));
+
+        } catch (error) {
+            console.error('Error refreshing viewport layers:', error);
+        } finally {
+            this._isRefreshing = false;
+        }
     }
 
     /**
