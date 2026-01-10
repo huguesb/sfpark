@@ -241,19 +241,22 @@ export class CanvasStreetLayer extends L.Layer {
         this._canvas = L.DomUtil.create('canvas', 'canvas-street-layer');
         this._ctx = this._canvas.getContext('2d');
 
-        // Style canvas
+        // Style canvas - position fixed in container coordinates
         this._canvas.style.position = 'absolute';
+        this._canvas.style.top = '0';
+        this._canvas.style.left = '0';
         this._canvas.style.pointerEvents = 'auto';
+        this._canvas.style.zIndex = '450'; // Above tiles, below controls
 
-        // Add to overlay pane (above tiles, below popups)
-        const pane = map.getPane('overlayPane');
-        pane.appendChild(this._canvas);
+        // Add directly to map container (not overlayPane) for fixed positioning
+        map.getContainer().appendChild(this._canvas);
 
         // Set initial size
         this._resize();
 
         // Bind event handlers
         map.on('moveend', this._onMoveEnd, this);
+        map.on('zoom', this._onZoom, this);      // During zoom animation
         map.on('zoomend', this._onZoomEnd, this);
         map.on('resize', this._resize, this);
 
@@ -266,13 +269,14 @@ export class CanvasStreetLayer extends L.Layer {
 
         // Initial render
         this._updateColors();
-        this._onMoveEnd();
+        this._render();
 
         return this;
     }
 
     onRemove(map) {
         map.off('moveend', this._onMoveEnd, this);
+        map.off('zoom', this._onZoom, this);
         map.off('zoomend', this._onZoomEnd, this);
         map.off('resize', this._resize, this);
 
@@ -295,13 +299,33 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     _onMoveEnd() {
-        // Reposition canvas to match map
-        const topLeft = this._map.containerPointToLayerPoint([0, 0]);
-        L.DomUtil.setPosition(this._canvas, topLeft);
+        // Reset any zoom transform and redraw
+        this._canvas.style.transform = '';
+        this._canvas.style.transformOrigin = '';
         this._render();
     }
 
+    _onZoom() {
+        // During zoom animation, scale the canvas to match the map's zoom transform
+        // This prevents the "lag" where our layer appears wrong-sized
+        const map = this._map;
+        const zoom = map.getZoom();
+        const center = map.getCenter();
+
+        // Get the current zoom center in container coordinates
+        const centerPoint = map.latLngToContainerPoint(center);
+
+        // Calculate scale factor based on zoom delta from when we last rendered
+        if (this._lastZoom !== undefined) {
+            const scale = map.getZoomScale(zoom, this._lastZoom);
+            this._canvas.style.transformOrigin = `${centerPoint.x}px ${centerPoint.y}px`;
+            this._canvas.style.transform = `scale(${scale})`;
+        }
+    }
+
     _onZoomEnd() {
+        // Store zoom level for next animation
+        this._lastZoom = this._map.getZoom();
         this._onMoveEnd();
     }
 
@@ -315,6 +339,9 @@ export class CanvasStreetLayer extends L.Layer {
         const ctx = this._ctx;
         const map = this._map;
         const bounds = map.getBounds();
+
+        // Track zoom level for smooth zoom scaling
+        this._lastZoom = map.getZoom();
 
         // Clear canvas
         ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
