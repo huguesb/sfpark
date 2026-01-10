@@ -253,10 +253,8 @@ export class CanvasStreetLayer extends L.Layer {
         map.on('moveend', this._onMoveEnd, this);
         map.on('resize', this._resize, this);
 
-        // Click handler - use map click for accurate latlng
-        map.on('click', this._onMapClick, this);
-
-        // Hover handler on canvas
+        // Click and hover handlers on canvas
+        L.DomEvent.on(this._canvas, 'click', this._onCanvasClick, this);
         L.DomEvent.on(this._canvas, 'mousemove', this._onMouseMove, this);
         L.DomEvent.on(this._canvas, 'mouseout', this._onMouseOut, this);
 
@@ -271,8 +269,8 @@ export class CanvasStreetLayer extends L.Layer {
     onRemove(map) {
         map.off('moveend', this._onMoveEnd, this);
         map.off('resize', this._resize, this);
-        map.off('click', this._onMapClick, this);
 
+        L.DomEvent.off(this._canvas, 'click', this._onCanvasClick, this);
         L.DomEvent.off(this._canvas, 'mousemove', this._onMouseMove, this);
         L.DomEvent.off(this._canvas, 'mouseout', this._onMouseOut, this);
 
@@ -410,27 +408,30 @@ export class CanvasStreetLayer extends L.Layer {
     // Hit Testing & Interaction
     // =========================================================================
 
-    _onMapClick(e) {
-        // Map click gives us latlng directly - use for hit testing
-        const segment = this._hitTestLatLng(e.latlng);
+    _canvasOffsetToLatLng(offsetX, offsetY) {
+        // Convert canvas offset to latlng
+        // Canvas is positioned at _canvasOrigin in layer coordinates
+        const origin = this._canvasOrigin;
+        const layerPoint = L.point(offsetX + origin.x, offsetY + origin.y);
+        return this._map.layerPointToLatLng(layerPoint);
+    }
+
+    _onCanvasClick(e) {
+        const latlng = this._canvasOffsetToLatLng(e.offsetX, e.offsetY);
+        const segment = this._hitTestLatLng(latlng);
 
         if (segment) {
             const content = this.popupFn(segment.props, segment.color);
 
             L.popup({ className: 'street-popup', closeButton: true })
-                .setLatLng(e.latlng)
+                .setLatLng(latlng)
                 .setContent(content)
                 .openOn(this._map);
         }
     }
 
     _onMouseMove(e) {
-        // Canvas mousemove: convert canvas offset to latlng for hit test
-        // Canvas is positioned at _canvasOrigin in layer coordinates
-        const origin = this._canvasOrigin;
-        const layerPoint = L.point(e.offsetX + origin.x, e.offsetY + origin.y);
-        const latlng = this._map.layerPointToLatLng(layerPoint);
-
+        const latlng = this._canvasOffsetToLatLng(e.offsetX, e.offsetY);
         const segment = this._hitTestLatLng(latlng);
         this._canvas.style.cursor = segment ? 'pointer' : '';
     }
