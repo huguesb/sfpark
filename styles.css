@@ -681,6 +681,15 @@ body {
     min-width: 150px;
 }
 
+/* Zone dropdown color styling */
+#rpp-zone-select option {
+    font-weight: normal;
+}
+
+#rpp-zone-select option[data-color] {
+    font-weight: 600;
+}
+
 .view-toggle-btn {
     padding: 8px 16px;
     font-size: 14px;

@@ -77,9 +77,13 @@ export class SmartViewController {
             this.selectedZone = null;
         }
 
+        // Style the selected zone option with its color
+        this.updateZoneSelectColor(zoneSelect);
+
         // Event listeners
         zoneSelect.addEventListener('change', (e) => {
             this.setPermitZone(e.target.value);
+            this.updateZoneSelectColor(zoneSelect);
         });
 
         document.getElementById('view-toggle').addEventListener('click', () => {
@@ -165,7 +169,24 @@ export class SmartViewController {
     }
 
     /**
-     * Generate RPP zone options (A-Z)
+     * Update zone select element color based on selected zone
+     * @param {HTMLSelectElement} selectElement The zone select dropdown
+     */
+    updateZoneSelectColor(selectElement) {
+        const selectedValue = selectElement.value;
+
+        if (selectedValue && selectedValue !== 'none' && selectedValue !== '') {
+            const color = this.layerManager.getZoneColorByName(selectedValue);
+            selectElement.style.color = color;
+            selectElement.style.fontWeight = '600';
+        } else {
+            selectElement.style.color = '';
+            selectElement.style.fontWeight = '';
+        }
+    }
+
+    /**
+     * Generate RPP zone options (A-Z) with color indicators
      */
     generateZoneOptions() {
         const zones = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
@@ -175,7 +196,13 @@ export class SmartViewController {
         // First option: "Show all" (default), second: "None", then individual zones
         let html = '<option value="">Show all</option>';
         html += '<option value="none">None</option>';
-        html += zones.map(z => `<option value="${z}">Zone ${z}</option>`).join('');
+
+        // Add zones with color-coded prefix
+        html += zones.map(z => {
+            const color = this.layerManager.getZoneColorByName(z);
+            return `<option value="${z}" data-color="${color}">● Zone ${z}</option>`;
+        }).join('');
+
         return html;
     }
 

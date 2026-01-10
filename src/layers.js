@@ -453,8 +453,17 @@ export class LayerManager {
      * @returns {string} Color hex code
      */
     getRPPZoneColor(props) {
-        // SF has many RPP zones (A-Z and combinations)
-        // Assign colors based on primary zone
+        // Get zone from aggregated data (zone) or raw data (RPPAREA1)
+        const zone = (props.zone || props.RPPAREA1)?.trim();
+        return this.getZoneColorByName(zone);
+    }
+
+    /**
+     * Get zone color by zone name
+     * @param {string} zoneName Zone letter (A-Z, AA, etc.)
+     * @returns {string} Color hex code
+     */
+    getZoneColorByName(zoneName) {
         const zoneColors = {
             'A': '#e6194B',      // Red
             'B': '#f58231',      // Orange
@@ -481,13 +490,18 @@ export class LayerManager {
             'W': '#4b0082',      // Indigo
             'X': '#ff69b4',      // Hot Pink
             'Y': '#00ced1',      // Dark Turquoise
-            'Z': '#ff6347'       // Tomato
+            'Z': '#ff6347',      // Tomato
+            'AA': '#FF1493',     // Deep Pink
+            'BB': '#32CD32',     // Lime Green
+            'CC': '#FF8C00',     // Dark Orange
+            'DD': '#9370DB',     // Medium Purple
+            'EE': '#20B2AA',     // Light Sea Green
+            'FF': '#DC143C',     // Crimson
+            'HV': '#8B4513'      // Saddle Brown
         };
 
-        // Get zone from aggregated data (zone) or raw data (RPPAREA1)
-        const zone = (props.zone || props.RPPAREA1)?.trim();
-        if (zone && zoneColors[zone]) {
-            return zoneColors[zone];
+        if (zoneName && zoneColors[zoneName]) {
+            return zoneColors[zoneName];
         }
 
         return '#3388ff';  // Default blue for unknown zones
@@ -513,36 +527,80 @@ export class LayerManager {
      * @param {L.Layer} layer Leaflet layer
      */
     addFeatureInteractions(layerName, feature, layer) {
-        // Add click popup
-        layer.on('click', (e) => {
-            const content = this.createFeaturePopup(layerName, feature.properties);
-            L.popup()
-                .setLatLng(e.latlng)
-                .setContent(content)
-                .openOn(this.map);
-        });
+        if (layerName === 'parkingRegulations') {
+            // Zones: Use hover popup instead of click
+            let hoverPopup = null;
 
-        // Add hover effect
-        layer.on('mouseover', () => {
-            // Don't highlight filtered-out features
-            if (!layer._isFiltered) {
+            layer.on('mouseover', (e) => {
+                // Don't show popup or highlight for filtered-out zones
+                if (layer._isFiltered) return;
+
+                // Show popup on hover
+                const content = this.createFeaturePopup(layerName, feature.properties);
+                hoverPopup = L.popup({
+                    closeButton: false,
+                    autoClose: false,
+                    closeOnClick: false
+                })
+                    .setLatLng(e.latlng)
+                    .setContent(content)
+                    .openOn(this.map);
+
+                // Highlight zone
                 layer.setStyle({
                     weight: 4,
                     opacity: 1,
                     fillOpacity: 0.4
                 });
-            }
-        });
+            });
 
-        layer.on('mouseout', () => {
-            // Restore appropriate style based on filter state
-            const baseStyle = this.getFeatureStyle(layerName, feature);
-            if (layer._isFiltered) {
-                layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
-            } else {
-                layer.setStyle(baseStyle);
-            }
-        });
+            layer.on('mouseout', () => {
+                // Remove hover popup
+                if (hoverPopup) {
+                    this.map.closePopup(hoverPopup);
+                    hoverPopup = null;
+                }
+
+                // Restore appropriate style based on filter state
+                const baseStyle = this.getFeatureStyle(layerName, feature);
+                if (layer._isFiltered) {
+                    layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
+                } else {
+                    layer.setStyle(baseStyle);
+                }
+            });
+        } else {
+            // Other layers: Use click popup
+            layer.on('click', (e) => {
+                const content = this.createFeaturePopup(layerName, feature.properties);
+                L.popup()
+                    .setLatLng(e.latlng)
+                    .setContent(content)
+                    .openOn(this.map);
+            });
+
+            // Add hover effect
+            layer.on('mouseover', () => {
+                // Don't highlight filtered-out features
+                if (!layer._isFiltered) {
+                    layer.setStyle({
+                        weight: 4,
+                        opacity: 1,
+                        fillOpacity: 0.4
+                    });
+                }
+            });
+
+            layer.on('mouseout', () => {
+                // Restore appropriate style based on filter state
+                const baseStyle = this.getFeatureStyle(layerName, feature);
+                if (layer._isFiltered) {
+                    layer.setStyle({ ...baseStyle, opacity: 0, fillOpacity: 0 });
+                } else {
+                    layer.setStyle(baseStyle);
+                }
+            });
+        }
     }
 
     /**
