@@ -2,14 +2,20 @@
  * Layer manager for handling map data layers
  * Manages layer visibility, styling, and filtering
  *
- * Uses Leaflet.VectorGrid.Slicer for large datasets (street sweeping)
- * to avoid per-feature layer object overhead. This reduces memory from
- * ~1-2GB to ~50-100MB for 38K features.
+ * For street sweeping, uses custom CanvasStreetLayer with:
+ * - R-tree spatial indexing for fast viewport queries
+ * - Two-pass rendering (green underneath, warning colors on top)
+ * - Batched drawing for performance
  */
 
 import { metersToGeoJSON } from './utils.js';
+import { CanvasStreetLayer } from './canvasStreetLayer.js';
 
-// Feature flag: use VectorGrid for street sweeping (much more memory efficient)
+// Feature flag: use custom canvas layer for street sweeping
+// Provides better performance and z-ordering control
+const USE_CANVAS_LAYER = true;
+
+// Legacy feature flag: use VectorGrid for street sweeping
 // Disabled: popups don't work properly with VectorGrid
 const USE_VECTORGRID = false;
 
@@ -284,6 +290,11 @@ export class LayerManager {
             if (this._vectorGridLayer === layerGroup) {
                 this._vectorGridLayer = null;
             }
+
+            // Clear CanvasStreetLayer reference if this was the canvas layer
+            if (this._canvasStreetLayer === layerGroup) {
+                this._canvasStreetLayer = null;
+            }
         }
     }
 
@@ -386,6 +397,11 @@ export class LayerManager {
         // Special handling for parking meters (use marker clustering)
         if (layerName === 'parkingMeters') {
             return this.createMetersLayer(data);
+        }
+
+        // Use custom Canvas layer for street sweeping (best performance + z-ordering)
+        if (USE_CANVAS_LAYER && layerName === 'streetSweeping' && data.features) {
+            return this.createCanvasStreetLayer(data);
         }
 
         // Use VectorGrid for large street sweeping dataset (much more memory efficient)
@@ -619,6 +635,64 @@ export class LayerManager {
     redrawVectorGrid() {
         if (this._vectorGridLayer) {
             this._vectorGridLayer.redraw();
+        }
+    }
+
+    /**
+     * Create custom Canvas layer for street sweeping
+     * Uses R-tree indexing and two-pass rendering for z-ordering
+     * @param {Object} data GeoJSON FeatureCollection
+     * @returns {CanvasStreetLayer} Custom canvas layer
+     */
+    createCanvasStreetLayer(data) {
+        console.log(`Creating CanvasStreetLayer for ${data.features.length} features...`);
+
+        const self = this;
+
+        const layer = new CanvasStreetLayer({
+            // Color function - uses smart view colors by default
+            colorFn: (props) => this.getStreetSweepingColor(props),
+
+            // Popup content function
+            popupFn: (props, color) => this.createCompactStreetPopup('streetSweeping', props, color)
+        });
+
+        // Load data
+        layer.setData(data);
+
+        // Store reference for color updates
+        this._canvasStreetLayer = layer;
+
+        // Update feature count
+        this.updateFeatureCount('streetSweeping', layer.getTotalCount());
+
+        return layer;
+    }
+
+    /**
+     * Get the custom canvas street layer (if active)
+     * @returns {CanvasStreetLayer|null}
+     */
+    getCanvasStreetLayer() {
+        return this._canvasStreetLayer || null;
+    }
+
+    /**
+     * Set the color function for the canvas street layer
+     * @param {Function} colorFn (props) => color string
+     */
+    setStreetSweepingColorFunction(colorFn) {
+        if (this._canvasStreetLayer) {
+            this._canvasStreetLayer.setColorFunction(colorFn);
+        }
+    }
+
+    /**
+     * Refresh colors on the canvas street layer
+     */
+    refreshStreetSweepingColors() {
+        if (this._canvasStreetLayer) {
+            this._canvasStreetLayer.refreshColors();
         }
     }
 
@@ -1242,6 +1316,18 @@ export class LayerManager {
         const layerGroup = this.layerGroups.get(layerName);
         if (!layerGroup) return;
 
+        // CanvasStreetLayer: use setFilter method
+        if (this._canvasStreetLayer && layerGroup === this._canvasStreetLayer) {
+            const self = this;
+            if (!filters || Object.keys(filters).length === 0) {
+                this._canvasStreetLayer.clearFilter();
+            } else {
+                this._canvasStreetLayer.setFilter((props) => this.matchesFilters(props, filters));
+            }
+            this.updateFeatureCount(layerName, this._canvasStreetLayer.getVisibleCount());
+            return;
+        }
+
         // VectorGrid: just redraw - the style function checks filters
         if (layerGroup.redraw && !layerGroup.eachLayer) {
             this.redrawVectorGrid();
@@ -1365,6 +1451,13 @@ export class LayerManager {
 
         const layerGroup = this.layerGroups.get(layerName);
         if (!layerGroup) return;
+
+        // CanvasStreetLayer: use clearFilter method
+        if (this._canvasStreetLayer && layerGroup === this._canvasStreetLayer) {
+            this._canvasStreetLayer.clearFilter();
+            this.updateFeatureCount(layerName, this._canvasStreetLayer.getTotalCount());
+            return;
+        }
 
         // VectorGrid: just redraw - no filters means all visible
         if (layerGroup.redraw && !layerGroup.eachLayer) {
