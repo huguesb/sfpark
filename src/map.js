@@ -18,6 +18,11 @@ export const DEFAULT_ZOOM = 13;
  * @returns {L.Map} Configured Leaflet map instance
  */
 export function initializeMap() {
+    // Create canvas renderer with tolerance for easier click/tap targeting
+    const canvasRenderer = L.canvas({
+        tolerance: 10  // 10px tolerance for hit testing (helps with thin lines and touch)
+    });
+
     const map = L.map('map', {
         center: SF_CENTER,
         zoom: DEFAULT_ZOOM,
@@ -27,7 +32,7 @@ export function initializeMap() {
         maxZoom: 18,              // Maximum detail level
         zoomControl: true,        // Show zoom controls
         preferCanvas: true,       // Use Canvas renderer for better performance with many features
-        renderer: L.canvas()      // Explicit Canvas renderer
+        renderer: canvasRenderer  // Canvas renderer with tolerance
     });
 
     // Add CartoDB Voyager tile layer (very minimal, streets and labels only, no building detail)

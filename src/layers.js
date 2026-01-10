@@ -311,6 +311,8 @@ export class LayerManager {
         // Create GeoJSON layer with styling
         const geoJsonLayer = L.geoJSON(processedData, {
             pane: pane,
+            interactive: true,  // Explicitly enable interactivity for Canvas renderer
+            bubblingMouseEvents: false,  // Prevent events from bubbling to map
             style: (feature) => this.getFeatureStyle(layerName, feature),
             pointToLayer: (feature, latlng) => {
                 return L.circleMarker(latlng, this.getPointStyle(layerName, feature));
@@ -639,8 +641,13 @@ export class LayerManager {
         if (layerName === 'parkingRegulations') {
             // Zones: Use click/tap for popup (works on mobile and desktop)
             layer.on('click', (e) => {
+                console.log('Zone click event fired', feature.properties.zone || feature.properties.RPPAREA1);
+
                 // Don't show popup for filtered-out zones
-                if (layer._isFiltered) return;
+                if (layer._isFiltered) {
+                    console.log('Zone is filtered, skipping popup');
+                    return;
+                }
 
                 // Get zone color for border styling
                 const zoneName = feature.properties.zone || feature.properties.RPPAREA1?.trim();
@@ -648,14 +655,17 @@ export class LayerManager {
 
                 // Create popup content with zone color
                 const content = this.createZoneHoverPopup(feature.properties, zoneColor);
+                console.log('Opening zone popup at', e.latlng);
 
-                L.popup({
+                const popup = L.popup({
                     className: 'zone-popup',
                     closeButton: true
                 })
                     .setLatLng(e.latlng)
-                    .setContent(content)
-                    .openOn(this.map);
+                    .setContent(content);
+
+                // Use setTimeout to avoid potential timing issues with touch events
+                setTimeout(() => popup.openOn(this.map), 0);
             });
 
             // Simple hover highlight (desktop only, not critical for mobile)
@@ -681,11 +691,17 @@ export class LayerManager {
         } else {
             // Other layers: Use click popup
             layer.on('click', (e) => {
+                console.log('Street click event fired', layerName, feature.properties.street_name || feature.properties.streetname);
+
                 const content = this.createFeaturePopup(layerName, feature.properties);
-                L.popup()
+                console.log('Opening street popup at', e.latlng);
+
+                const popup = L.popup()
                     .setLatLng(e.latlng)
-                    .setContent(content)
-                    .openOn(this.map);
+                    .setContent(content);
+
+                // Use setTimeout to avoid potential timing issues with touch events
+                setTimeout(() => popup.openOn(this.map), 0);
             });
 
             // Add hover effect
