@@ -750,7 +750,12 @@ export class UIController {
             case 'streetSweeping': {
                 const dayCheckboxes = document.querySelectorAll('.filter-sweeping-day:checked');
                 const selectedDays = Array.from(dayCheckboxes).map(cb => cb.value);
-                if (selectedDays.length > 0 && selectedDays.length < 7) {
+                // If no days selected, use empty array to hide all
+                // If all 7 days selected, don't filter (show all)
+                // Otherwise, filter by selected days
+                if (selectedDays.length === 0) {
+                    filters.weekday = []; // Empty array = hide all
+                } else if (selectedDays.length < 7) {
                     filters.weekday = selectedDays;
                 }
                 break;

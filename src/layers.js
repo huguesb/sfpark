@@ -962,21 +962,24 @@ export class LayerManager {
 
             // Handle array values (multi-select)
             if (Array.isArray(value)) {
-                if (value.length > 0) {
-                    // For weekday matching, check if day name starts with any of the filter values
-                    // Note: SF data uses abbreviated day names (Mon, Tues, Wed, etc.)
-                    if (key === 'weekday') {
-                        if (!propValue) {
-                            // No weekday data - filter out
-                            return false;
-                        }
-                        const matches = value.some(day =>
-                            propValue.toLowerCase().startsWith(day.toLowerCase().substring(0, 3))
-                        );
-                        if (!matches) return false;
-                    } else if (!value.includes(propValue)) {
+                // Empty array means "none selected" = hide all
+                if (value.length === 0) {
+                    return false;
+                }
+
+                // For weekday matching, check if day name starts with any of the filter values
+                // Note: SF data uses abbreviated day names (Mon, Tues, Wed, etc.)
+                if (key === 'weekday') {
+                    if (!propValue) {
+                        // No weekday data - filter out
                         return false;
                     }
+                    const matches = value.some(day =>
+                        propValue.toLowerCase().startsWith(day.toLowerCase().substring(0, 3))
+                    );
+                    if (!matches) return false;
+                } else if (!value.includes(propValue)) {
+                    return false;
                 }
             } else {
                 // Handle single value
