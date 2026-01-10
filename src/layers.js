@@ -10,7 +10,8 @@
 import { metersToGeoJSON } from './utils.js';
 
 // Feature flag: use VectorGrid for street sweeping (much more memory efficient)
-const USE_VECTORGRID = true;
+// Disabled: popups don't work properly with VectorGrid
+const USE_VECTORGRID = false;
 
 // ============================================================================
 // Pre-allocated style object pools (created once, reused forever)
