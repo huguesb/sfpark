@@ -241,27 +241,26 @@ export class CanvasStreetLayer extends L.Layer {
         this._canvas = L.DomUtil.create('canvas', 'canvas-street-layer');
         this._ctx = this._canvas.getContext('2d');
 
-        // Style canvas - position fixed in container coordinates
+        // Style canvas
         this._canvas.style.position = 'absolute';
-        this._canvas.style.top = '0';
-        this._canvas.style.left = '0';
         this._canvas.style.pointerEvents = 'auto';
         this._canvas.style.zIndex = '450'; // Above tiles, below controls
 
-        // Add directly to map container (not overlayPane) for fixed positioning
+        // Add directly to map container for fixed positioning
         map.getContainer().appendChild(this._canvas);
 
         // Set initial size
         this._resize();
 
-        // Bind event handlers
+        // Bind event handlers for smooth pan/zoom
+        map.on('movestart', this._onMoveStart, this);
+        map.on('move', this._onMove, this);
         map.on('moveend', this._onMoveEnd, this);
-        map.on('zoom', this._onZoom, this);      // During zoom animation
-        map.on('zoomend', this._onZoomEnd, this);
+        map.on('zoomanim', this._onZoomAnim, this);
         map.on('resize', this._resize, this);
 
-        // Click handler for popups
-        L.DomEvent.on(this._canvas, 'click', this._onClick, this);
+        // Click handler for popups - use map click to avoid coordinate issues
+        map.on('click', this._onMapClick, this);
 
         // Hover handler
         L.DomEvent.on(this._canvas, 'mousemove', this._onMouseMove, this);
@@ -275,12 +274,13 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     onRemove(map) {
+        map.off('movestart', this._onMoveStart, this);
+        map.off('move', this._onMove, this);
         map.off('moveend', this._onMoveEnd, this);
-        map.off('zoom', this._onZoom, this);
-        map.off('zoomend', this._onZoomEnd, this);
+        map.off('zoomanim', this._onZoomAnim, this);
         map.off('resize', this._resize, this);
+        map.off('click', this._onMapClick, this);
 
-        L.DomEvent.off(this._canvas, 'click', this._onClick, this);
         L.DomEvent.off(this._canvas, 'mousemove', this._onMouseMove, this);
         L.DomEvent.off(this._canvas, 'mouseout', this._onMouseOut, this);
 
@@ -295,38 +295,57 @@ export class CanvasStreetLayer extends L.Layer {
         const size = this._map.getSize();
         this._canvas.width = size.x;
         this._canvas.height = size.y;
+        this._canvas.style.top = '0';
+        this._canvas.style.left = '0';
         this._render();
+    }
+
+    _onMoveStart() {
+        // Record the reference point for calculating pan offset
+        this._panStart = this._map.getCenter();
+        this._panStartPx = this._map.latLngToContainerPoint(this._panStart);
+    }
+
+    _onMove() {
+        // During drag, translate canvas to follow the map
+        if (!this._panStart) return;
+
+        const currentPx = this._map.latLngToContainerPoint(this._panStart);
+        const dx = currentPx.x - this._panStartPx.x;
+        const dy = currentPx.y - this._panStartPx.y;
+
+        this._canvas.style.transform = `translate(${dx}px, ${dy}px)`;
     }
 
     _onMoveEnd() {
-        // Reset any zoom transform and redraw
+        // Reset transform and redraw at final position
         this._canvas.style.transform = '';
-        this._canvas.style.transformOrigin = '';
+        this._panStart = null;
         this._render();
     }
 
-    _onZoom() {
-        // During zoom animation, scale the canvas to match the map's zoom transform
-        // This prevents the "lag" where our layer appears wrong-sized
+    _onZoomAnim(e) {
+        // During zoom animation, scale and translate canvas to match
         const map = this._map;
-        const zoom = map.getZoom();
-        const center = map.getCenter();
+        const scale = map.getZoomScale(e.zoom, this._lastZoom);
+        const center = e.center;
 
-        // Get the current zoom center in container coordinates
-        const centerPoint = map.latLngToContainerPoint(center);
+        // Calculate where the zoom center moves to
+        const centerPx = map.latLngToContainerPoint(center);
+        const newCenterPx = map._latLngToNewLayerPoint(center, e.zoom, e.center);
+        const offset = centerPx.subtract(newCenterPx);
 
-        // Calculate scale factor based on zoom delta from when we last rendered
-        if (this._lastZoom !== undefined) {
-            const scale = map.getZoomScale(zoom, this._lastZoom);
-            this._canvas.style.transformOrigin = `${centerPoint.x}px ${centerPoint.y}px`;
-            this._canvas.style.transform = `scale(${scale})`;
+        // Combine pan offset if we were also panning
+        let dx = 0, dy = 0;
+        if (this._panStart) {
+            const panPx = map.latLngToContainerPoint(this._panStart);
+            dx = panPx.x - this._panStartPx.x;
+            dy = panPx.y - this._panStartPx.y;
         }
-    }
 
-    _onZoomEnd() {
-        // Store zoom level for next animation
-        this._lastZoom = this._map.getZoom();
-        this._onMoveEnd();
+        const origin = map.latLngToContainerPoint(center);
+        this._canvas.style.transformOrigin = `${origin.x}px ${origin.y}px`;
+        this._canvas.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
     }
 
     // =========================================================================
@@ -429,15 +448,16 @@ export class CanvasStreetLayer extends L.Layer {
     // Hit Testing & Interaction
     // =========================================================================
 
-    _onClick(e) {
-        const segment = this._hitTest(e.offsetX, e.offsetY);
+    _onMapClick(e) {
+        // Use map's latlng directly for accurate hit testing
+        const containerPoint = this._map.latLngToContainerPoint(e.latlng);
+        const segment = this._hitTest(containerPoint.x, containerPoint.y);
 
         if (segment) {
-            const latlng = this._map.containerPointToLatLng([e.offsetX, e.offsetY]);
             const content = this.popupFn(segment.props, segment.color);
 
             L.popup({ className: 'street-popup', closeButton: true })
-                .setLatLng(latlng)
+                .setLatLng(e.latlng)
                 .setContent(content)
                 .openOn(this._map);
         }
@@ -446,8 +466,6 @@ export class CanvasStreetLayer extends L.Layer {
     _onMouseMove(e) {
         const segment = this._hitTest(e.offsetX, e.offsetY);
         this._canvas.style.cursor = segment ? 'pointer' : '';
-
-        // Could add hover highlight here if desired
     }
 
     _onMouseOut() {
@@ -456,19 +474,18 @@ export class CanvasStreetLayer extends L.Layer {
 
     /**
      * Find segment at screen coordinates
-     * @param {number} x Screen X
-     * @param {number} y Screen Y
-     * @param {number} tolerance Pixel tolerance (default 8)
+     * @param {number} x Container X coordinate
+     * @param {number} y Container Y coordinate
+     * @param {number} tolerance Pixel tolerance (default 10)
      * @returns {Object|null} Segment or null
      */
-    _hitTest(x, y, tolerance = 8) {
+    _hitTest(x, y, tolerance = 10) {
         const map = this._map;
         const clickLatLng = map.containerPointToLatLng([x, y]);
 
-        // Convert pixel tolerance to approximate degrees
-        const center = map.getCenter();
+        // Convert pixel tolerance to approximate degrees at this latitude
         const zoom = map.getZoom();
-        const metersPerPixel = 40075016.686 * Math.cos(center.lat * Math.PI / 180) / Math.pow(2, zoom + 8);
+        const metersPerPixel = 40075016.686 * Math.cos(clickLatLng.lat * Math.PI / 180) / Math.pow(2, zoom + 8);
         const toleranceMeters = tolerance * metersPerPixel;
         const toleranceDeg = toleranceMeters / 111320; // Rough conversion
 
