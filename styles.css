@@ -747,29 +747,13 @@ body {
     border-color: var(--primary-color);
 }
 
-/* Color legend for simple view */
-.color-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    padding: 8px 0;
-    border-top: 1px solid var(--border-color);
-    margin-top: 4px;
-}
-
-.legend-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--text-secondary);
-}
-
+/* Base legend color swatch (used in legend row) */
 .legend-color {
-    width: 14px;
-    height: 14px;
-    border-radius: 3px;
-    border: 1px solid rgba(0,0,0,0.2);
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    border: 1px solid rgba(0,0,0,0.15);
     flex-shrink: 0;
 }
 
@@ -896,67 +880,140 @@ body {
     transform: translateY(1px);
 }
 
-/* Time Controls - Single row "Safe to park:" */
+/* Compact legend row with settings toggle */
+.legend-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.legend-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.legend-row .legend-color {
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.legend-text {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-right: 4px;
+}
+
+.legend-row.hidden {
+    display: none;
+}
+
+.settings-toggle-btn {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    transition: all 0.15s;
+}
+
+.settings-toggle-btn:hover {
+    background: var(--bg-gray);
+    color: var(--text-primary);
+}
+
+.settings-toggle-btn.active {
+    background: var(--bg-gray);
+    color: var(--primary-color);
+}
+
+/* Collapsible simple settings */
+.simple-settings {
+    padding-top: 10px;
+    margin-top: 10px;
+    border-top: 1px solid var(--border-color);
+}
+
+.simple-settings.hidden {
+    display: none;
+}
+
+/* Time Controls */
 .time-controls {
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    padding-top: 8px;
-    border-top: 1px solid var(--border-color);
 }
 
 .time-controls .time-label {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--text-primary);
     white-space: nowrap;
 }
 
-/* Date picker group with Today/Tomorrow buttons */
-.date-picker-group {
+/* Date navigation group with prev/today/next buttons */
+.date-nav-group {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
 }
 
-.date-quick-btn {
-    padding: 4px 10px;
-    font-size: 13px;
-    font-weight: 500;
+.date-nav-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
     background: var(--bg-gray);
     border: 1px solid var(--border-color);
     border-radius: 4px;
     cursor: pointer;
     color: var(--text-secondary);
     transition: all 0.15s;
-    white-space: nowrap;
 }
 
-.date-quick-btn:hover {
+.date-nav-btn:hover {
     background: #e5e7eb;
-    border-color: #9ca3af;
+    color: var(--text-primary);
 }
 
-.date-quick-btn.active {
+.date-nav-btn:active {
+    transform: scale(0.95);
+}
+
+.date-nav-btn.today-btn {
     background: var(--primary-color);
     border-color: var(--primary-color);
     color: white;
 }
 
-.date-quick-btn.active:hover {
+.date-nav-btn.today-btn:hover {
     background: #2563eb;
 }
 
 .date-picker {
-    width: 130px;
+    width: 120px;
     padding: 4px 6px;
     font-size: 13px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
-    color: var(--text-secondary);
+    color: var(--text-primary);
     cursor: pointer;
+    margin-left: 4px;
 }
 
 .date-picker:focus {
@@ -969,20 +1026,21 @@ body {
 .holiday-indicator {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
-    font-size: 11px;
+    padding: 2px 6px;
+    font-size: 10px;
     font-weight: 600;
     color: #b45309;
     background: #fef3c7;
     border: 1px solid #f59e0b;
-    border-radius: 12px;
+    border-radius: 10px;
     white-space: nowrap;
+    margin-left: 4px;
 }
 
 .holiday-indicator::before {
     content: "🎄";
-    margin-right: 4px;
-    font-size: 10px;
+    margin-right: 3px;
+    font-size: 9px;
 }
 
 .holiday-indicator.hidden {
@@ -990,8 +1048,8 @@ body {
 }
 
 #predict-time {
-    min-width: 90px;
-    padding: 4px 8px;
+    min-width: 80px;
+    padding: 4px 6px;
     font-size: 14px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
@@ -1118,45 +1176,78 @@ body {
         font-size: 13px;
     }
 
+    /* Legend row compact on mobile */
+    .legend-row {
+        gap: 4px;
+    }
+
+    .legend-label {
+        font-size: 11px;
+    }
+
+    .legend-row .legend-color {
+        width: 10px;
+        height: 10px;
+    }
+
+    .legend-text {
+        font-size: 10px;
+        margin-right: 2px;
+    }
+
+    .settings-toggle-btn {
+        width: 24px;
+        height: 24px;
+    }
+
+    .simple-settings {
+        padding-top: 8px;
+        margin-top: 8px;
+    }
+
     /* Time controls more compact */
     .time-controls {
-        padding-top: 6px;
-        gap: 4px;
+        gap: 6px;
     }
 
     .time-controls .time-label {
         font-size: 12px;
     }
 
-    .date-picker-group {
-        gap: 3px;
+    .date-nav-group {
+        gap: 1px;
     }
 
-    .date-quick-btn {
-        padding: 3px 8px;
-        font-size: 12px;
+    .date-nav-btn {
+        width: 24px;
+        height: 24px;
+    }
+
+    .date-nav-btn svg {
+        width: 10px;
+        height: 10px;
     }
 
     .date-picker {
-        width: 110px;
+        width: 100px;
         font-size: 12px;
         padding: 3px 4px;
     }
 
     .holiday-indicator {
-        padding: 1px 6px;
-        font-size: 10px;
+        padding: 1px 4px;
+        font-size: 9px;
     }
 
     .holiday-indicator::before {
-        font-size: 9px;
+        font-size: 8px;
         margin-right: 2px;
     }
 
     #predict-time {
-        min-width: 70px;
+        min-width: 65px;
         font-size: 12px;
-        padding: 3px 6px;
+        padding: 3px 4px;
     }
 
     /* Detailed layers even more compact on mobile */

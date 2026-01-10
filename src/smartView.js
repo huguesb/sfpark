@@ -26,42 +26,66 @@ export class SmartViewController {
         controlPanel.className = 'smart-controls';
         controlPanel.innerHTML = `
             <div class="smart-controls-inner">
-                <div class="control-row">
-                    <label for="rpp-zone-select">Permit Zone(s):</label>
-                    <div class="custom-select-wrapper">
-                        <button type="button" id="rpp-zone-select" class="custom-select-button">
-                            <span id="rpp-zone-display">Show all</span>
-                            <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
-                                <path d="M2 4l4 4 4-4z"/>
-                            </svg>
-                        </button>
-                        <div id="rpp-zone-dropdown" class="custom-select-dropdown hidden">
-                            ${this.generateZoneOptionsCustom()}
-                        </div>
-                    </div>
-                </div>
-                <div class="control-row">
-                    <button id="view-toggle" class="view-toggle-btn">
-                        Switch to Detailed View
+                <!-- Compact legend + settings toggle (simple mode) -->
+                <div class="legend-row" id="simple-legend-row">
+                    <span class="legend-label">Cleaning:</span>
+                    <span class="legend-color" style="background:#ff0000"></span><span class="legend-text">now</span>
+                    <span class="legend-color" style="background:#ffa500"></span><span class="legend-text">today</span>
+                    <span class="legend-color" style="background:#ffff00"></span><span class="legend-text">tomorrow</span>
+                    <span class="legend-color" style="background:#00ff00"></span><span class="legend-text">2+ days</span>
+                    <button type="button" id="settings-toggle" class="settings-toggle-btn" title="Settings">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+                            <path d="M8 4.5a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm0 4a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm0 4a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1z"/>
+                            <circle cx="8" cy="4" r="1.5"/>
+                            <circle cx="8" cy="8" r="1.5"/>
+                            <circle cx="8" cy="12" r="1.5"/>
+                        </svg>
                     </button>
                 </div>
-                <div class="control-row time-controls" id="simple-time-controls">
-                    <label class="time-label">Safe to park:</label>
-                    <div class="date-picker-group">
-                        <button type="button" id="btn-today" class="date-quick-btn active" title="Today">Today</button>
-                        <button type="button" id="btn-tomorrow" class="date-quick-btn" title="Tomorrow">Tomorrow</button>
-                        <input type="date" id="predict-date" class="date-picker" title="Pick a date" />
-                        <span id="holiday-indicator" class="holiday-indicator hidden" title="Street cleaning holiday"></span>
-                    </div>
-                    <input type="time" id="predict-time" />
-                </div>
 
-                <!-- Color legend (only visible in simple mode) -->
-                <div class="color-legend" id="simple-color-legend">
-                    <div class="legend-item"><span class="legend-color" style="background:#ff0000"></span>Cleaning now</div>
-                    <div class="legend-item"><span class="legend-color" style="background:#ffa500"></span>Cleaning today</div>
-                    <div class="legend-item"><span class="legend-color" style="background:#ffff00"></span>Cleaning tomorrow</div>
-                    <div class="legend-item"><span class="legend-color" style="background:#00ff00"></span>Safe 2+ days</div>
+                <!-- Collapsible settings (simple mode) -->
+                <div id="simple-settings" class="simple-settings hidden">
+                    <!-- Date/time picker with prev/next/today -->
+                    <div class="control-row time-controls">
+                        <label class="time-label">When:</label>
+                        <div class="date-nav-group">
+                            <button type="button" id="btn-prev-day" class="date-nav-btn" title="Previous day">
+                                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M8 2L4 6l4 4"/></svg>
+                            </button>
+                            <button type="button" id="btn-today" class="date-nav-btn today-btn" title="Today">
+                                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><circle cx="6" cy="6" r="3"/></svg>
+                            </button>
+                            <button type="button" id="btn-next-day" class="date-nav-btn" title="Next day">
+                                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M4 2l4 4-4 4"/></svg>
+                            </button>
+                            <input type="date" id="predict-date" class="date-picker" title="Pick a date" />
+                            <span id="holiday-indicator" class="holiday-indicator hidden"></span>
+                        </div>
+                        <input type="time" id="predict-time" />
+                    </div>
+
+                    <!-- Permit zone selector -->
+                    <div class="control-row">
+                        <label for="rpp-zone-select">Permit Zone:</label>
+                        <div class="custom-select-wrapper">
+                            <button type="button" id="rpp-zone-select" class="custom-select-button">
+                                <span id="rpp-zone-display">Show all</span>
+                                <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
+                                    <path d="M2 4l4 4 4-4z"/>
+                                </svg>
+                            </button>
+                            <div id="rpp-zone-dropdown" class="custom-select-dropdown hidden">
+                                ${this.generateZoneOptionsCustom()}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- View toggle -->
+                    <div class="control-row">
+                        <button id="view-toggle" class="view-toggle-btn">
+                            Switch to Detailed View
+                        </button>
+                    </div>
                 </div>
 
                 <!-- Layer toggles (only visible in detailed mode) -->
@@ -211,25 +235,37 @@ export class SmartViewController {
             this.toggleView();
         });
 
-        // Time prediction controls
+        // Settings toggle (simple mode)
+        const settingsToggle = document.getElementById('settings-toggle');
+        const simpleSettings = document.getElementById('simple-settings');
+        settingsToggle.addEventListener('click', () => {
+            const isHidden = simpleSettings.classList.toggle('hidden');
+            settingsToggle.classList.toggle('active', !isHidden);
+        });
+
+        // Date navigation controls
+        const btnPrevDay = document.getElementById('btn-prev-day');
         const btnToday = document.getElementById('btn-today');
-        const btnTomorrow = document.getElementById('btn-tomorrow');
+        const btnNextDay = document.getElementById('btn-next-day');
         const predictDate = document.getElementById('predict-date');
         const predictTime = document.getElementById('predict-time');
 
         // Initialize to current time
         this.resetToCurrentTime();
 
+        // Previous day button
+        btnPrevDay.addEventListener('click', () => {
+            this.adjustDate(-1);
+        });
+
         // Today button
         btnToday.addEventListener('click', () => {
             this.setToToday();
-            this.updateQuickButtonState('today');
         });
 
-        // Tomorrow button
-        btnTomorrow.addEventListener('click', () => {
-            this.setToTomorrow();
-            this.updateQuickButtonState('tomorrow');
+        // Next day button
+        btnNextDay.addEventListener('click', () => {
+            this.adjustDate(1);
         });
 
         // Date picker change
@@ -239,7 +275,6 @@ export class SmartViewController {
                 const [year, month, day] = e.target.value.split('-').map(Number);
                 const date = new Date(year, month - 1, day);
                 this.setPredictedDateTime(date, predictTime.value);
-                this.updateQuickButtonState('custom');
             }
         });
 
@@ -250,19 +285,17 @@ export class SmartViewController {
     }
 
     /**
-     * Update quick button active state
-     * @param {string} selected 'today', 'tomorrow', or 'custom'
+     * Adjust the selected date by a number of days
+     * @param {number} days Number of days to add (negative to subtract)
      */
-    updateQuickButtonState(selected) {
-        const btnToday = document.getElementById('btn-today');
-        const btnTomorrow = document.getElementById('btn-tomorrow');
-
-        btnToday.classList.toggle('active', selected === 'today');
-        btnTomorrow.classList.toggle('active', selected === 'tomorrow');
+    adjustDate(days) {
+        const newDate = new Date(this.predictedDate);
+        newDate.setDate(newDate.getDate() + days);
+        this.setPredictedDateTime(newDate, this.predictedTime);
     }
 
     /**
-     * Set date to today
+     * Set date to today with current time
      */
     setToToday() {
         const now = new Date();
@@ -270,16 +303,6 @@ export class SmartViewController {
         const hours = String(now.getHours()).padStart(2, '0');
         const minutes = String(now.getMinutes()).padStart(2, '0');
         this.setPredictedDateTime(today, `${hours}:${minutes}`);
-    }
-
-    /**
-     * Set date to tomorrow
-     */
-    setToTomorrow() {
-        const now = new Date();
-        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-        // Keep current time setting when switching to tomorrow
-        this.setPredictedDateTime(tomorrow, this.predictedTime);
     }
 
     /**
@@ -302,9 +325,6 @@ export class SmartViewController {
         // Store as Date object (date only, no time component for comparison)
         this.predictedDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
         this.predictedTime = `${hours}:${minutes}`;
-
-        // Update quick button state
-        this.updateQuickButtonState('today');
 
         // Update holiday indicator
         this.updateHolidayIndicator(this.predictedDate);
@@ -864,23 +884,23 @@ export class SmartViewController {
     toggleView() {
         const button = document.getElementById('view-toggle');
         const detailedLayers = document.getElementById('detailed-layers');
-        const timeControls = document.getElementById('simple-time-controls');
-        const colorLegend = document.getElementById('simple-color-legend');
+        const simpleLegendRow = document.getElementById('simple-legend-row');
+        const simpleSettings = document.getElementById('simple-settings');
 
         if (this.currentMode === 'simple') {
             // Switch to detailed
             this.currentMode = 'detailed';
             button.textContent = 'Switch to Simple View';
 
-            // Show layer checkboxes, hide time controls and legend
+            // Show layer checkboxes, hide simple mode UI
             if (detailedLayers) {
                 detailedLayers.classList.remove('hidden');
             }
-            if (timeControls) {
-                timeControls.classList.add('hidden');
+            if (simpleLegendRow) {
+                simpleLegendRow.classList.add('hidden');
             }
-            if (colorLegend) {
-                colorLegend.classList.add('hidden');
+            if (simpleSettings) {
+                simpleSettings.classList.add('hidden');
             }
 
             // Apply zone filter (respects dropdown selection)
@@ -894,16 +914,14 @@ export class SmartViewController {
             this.currentMode = 'simple';
             button.textContent = 'Switch to Detailed View';
 
-            // Hide layer checkboxes, show time controls and legend
+            // Hide layer checkboxes, show simple mode UI
             if (detailedLayers) {
                 detailedLayers.classList.add('hidden');
             }
-            if (timeControls) {
-                timeControls.classList.remove('hidden');
+            if (simpleLegendRow) {
+                simpleLegendRow.classList.remove('hidden');
             }
-            if (colorLegend) {
-                colorLegend.classList.remove('hidden');
-            }
+            // Keep settings collapsed when switching back to simple
 
             // Hide extra layers, show only street sweeping and RPP
             this.showSimpleLayers();
