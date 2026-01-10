@@ -32,7 +32,7 @@ export class SmartViewController {
                     <span class="legend-color" style="background:#ff0000"></span><span class="legend-text">now</span>
                     <span class="legend-color" style="background:#ffa500"></span><span class="legend-text">today</span>
                     <span class="legend-color" style="background:#ffff00"></span><span class="legend-text">tomorrow</span>
-                    <span class="legend-color" style="background:#00ff00"></span><span class="legend-text">2+ days</span>
+                    <span class="legend-color" style="background:#81c784"></span><span class="legend-text">2+ days</span>
                     <button type="button" id="settings-toggle" class="settings-toggle-btn" title="Settings">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
                             <path d="M8 4.5a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm0 4a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1zm0 4a.5.5 0 1 1 0-1 .5.5 0 0 1 0 1z"/>
@@ -614,24 +614,24 @@ export class SmartViewController {
                 if (currentMinutes < startMin) {
                     return '#ffa500';  // Orange: Holiday cleaning later today
                 }
-                return '#00ff00';  // Green: Holiday cleaning already done
+                return '#81c784';  // Green: Holiday cleaning already done
             }
             if (tomorrowIsHoliday) {
                 return '#ffff00';  // Yellow: Holiday cleaning tomorrow
             }
             // Not a holiday today or tomorrow: Holiday schedule doesn't apply
-            return '#00ff00';  // Green: No holiday cleaning scheduled
+            return '#81c784';  // Green: No holiday cleaning scheduled
         }
 
         // Regular schedule logic (non-holiday features)
         // On holidays, regular cleaning is suspended
         if (todayIsHoliday && dayIndex === currentDayIndex) {
             // Today is a holiday but this is a regular schedule - no cleaning today
-            return '#00ff00';  // Green: Holiday, regular cleaning suspended
+            return '#81c784';  // Green: Holiday, regular cleaning suspended
         }
         if (tomorrowIsHoliday && dayIndex === tomorrowDayIndex) {
             // Tomorrow is a holiday - regular cleaning suspended
-            return '#00ff00';  // Green: Tomorrow is holiday, regular cleaning suspended
+            return '#81c784';  // Green: Tomorrow is holiday, regular cleaning suspended
         }
 
         // Same day as sweeping
@@ -645,7 +645,7 @@ export class SmartViewController {
                 return '#ffa500';  // Orange: Sweeping later today
             }
             // After sweeping window
-            return '#00ff00';  // Green: Already done today
+            return '#81c784';  // Green: Already done today
         }
 
         // Sweeping is tomorrow
@@ -654,7 +654,7 @@ export class SmartViewController {
         }
 
         // Sweeping is 2+ days away
-        return '#00ff00';  // Green: Not until day after tomorrow
+        return '#81c784';  // Green: Not until day after tomorrow
     }
 
     /**
@@ -949,7 +949,7 @@ export class SmartViewController {
         const tomorrowIsHoliday = this._cachedTomorrowIsHoliday ?? false;
 
         // Pre-fetch pooled styles for bulk assignment (no allocation during loop)
-        const greenStyle = this.layerManager.getPooledSweepingStyle('#00ff00');
+        const greenStyle = this.layerManager.getPooledSweepingStyle('#81c784');
         const yellowStyle = this.layerManager.getPooledSweepingStyle('#ffff00');
         const grayStyle = this.layerManager.getPooledSweepingStyle('#808080');
 

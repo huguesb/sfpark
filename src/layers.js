@@ -19,7 +19,7 @@ const USE_VECTORGRID = false;
 // ============================================================================
 
 // Smart view colors (time-based: now, today, tomorrow, 2+ days, no data)
-const SMART_COLORS = ['#ff0000', '#ffa500', '#ffff00', '#00ff00', '#808080'];
+const SMART_COLORS = ['#ff0000', '#ffa500', '#ffff00', '#81c784', '#808080'];
 
 // Detailed view colors (day-based: Sun, Mon, Tue, Wed, Thu, Fri, Sat, Holiday, unknown)
 const DAY_COLORS = [
@@ -761,7 +761,7 @@ export class LayerManager {
     /**
      * Get pooled street sweeping style by color (for bulk assignment)
      * Use this instead of getFeatureStyle when you already know the color
-     * @param {string} color Color hex code (#ff0000, #ffa500, #ffff00, #00ff00, #808080)
+     * @param {string} color Color hex code (#ff0000, #ffa500, #ffff00, #81c784, #808080)
      * @returns {Object} Pooled style object (frozen)
      */
     getPooledSweepingStyle(color) {
