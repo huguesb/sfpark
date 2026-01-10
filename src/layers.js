@@ -28,8 +28,14 @@ export class LayerManager {
         }
 
         // Add map event listeners to refresh viewport-filtered layers
-        this.map.on('moveend zoomend', () => {
+        this.map.on('moveend', () => {
             this.scheduleViewportRefresh();
+        });
+
+        // Add zoomend listener to update zoom-dependent styles
+        this.map.on('zoomend', () => {
+            this.scheduleViewportRefresh();
+            this.updateZoomDependentStyles();
         });
     }
 
@@ -123,6 +129,26 @@ export class LayerManager {
         layerGroup.addTo(this.map);
 
         console.log(`Layer ${layerName} added to map`);
+    }
+
+    /**
+     * Update styles for layers with zoom-dependent properties
+     * Called when zoom level changes
+     */
+    updateZoomDependentStyles() {
+        const zoomDependentLayers = ['streetSweeping', 'blueZones'];
+
+        for (const layerName of zoomDependentLayers) {
+            const layerGroup = this.layerGroups.get(layerName);
+            if (!layerGroup || !this.map.hasLayer(layerGroup)) continue;
+
+            layerGroup.eachLayer((layer) => {
+                if (layer.feature && !layer._isFiltered) {
+                    const style = this.getFeatureStyle(layerName, layer.feature);
+                    layer.setStyle(style);
+                }
+            });
+        }
     }
 
     /**
@@ -454,21 +480,28 @@ export class LayerManager {
                 };
             }
 
-            case 'streetSweeping':
+            case 'streetSweeping': {
+                // Thicker strokes at higher zoom for easier clicking
+                const zoom = this.map.getZoom();
+                const weight = zoom >= 18 ? 6 : zoom >= 16 ? 5 : zoom >= 14 ? 4 : 3;
                 return {
                     color: this.getStreetSweepingColor(props),
-                    weight: 3,
-                    opacity: 0.8
+                    weight: weight,
+                    opacity: 0.85
                 };
+            }
 
-            case 'blueZones':
+            case 'blueZones': {
+                const zoom = this.map.getZoom();
+                const weight = zoom >= 18 ? 5 : zoom >= 16 ? 4 : zoom >= 14 ? 3 : 2;
                 return {
                     color: '#0066cc',
-                    weight: 2,
-                    opacity: 0.8,
+                    weight: weight,
+                    opacity: 0.85,
                     fillColor: '#0066cc',
                     fillOpacity: 0.3
                 };
+            }
 
             default:
                 return {
@@ -604,28 +637,10 @@ export class LayerManager {
      */
     addFeatureInteractions(layerName, feature, layer) {
         if (layerName === 'parkingRegulations') {
-            // Zones: Use hover popup instead of click
-            let hoverPopup = null;
-
-            layer.on('mouseover', (e) => {
-                // Don't show popup or highlight for filtered-out zones
+            // Zones: Use click/tap for popup (works on mobile and desktop)
+            layer.on('click', (e) => {
+                // Don't show popup for filtered-out zones
                 if (layer._isFiltered) return;
-
-                // Temporarily enable pointer events for hover interaction
-                if (layer.getElement) {
-                    const element = layer.getElement();
-                    if (element) {
-                        element.style.pointerEvents = 'auto';
-                    }
-                }
-
-                // Calculate smart popup positioning
-                const point = this.map.latLngToContainerPoint(e.latlng);
-                const mapSize = this.map.getSize();
-
-                // Calculate available space above and below
-                const spaceAbove = point.y;
-                const spaceBelow = mapSize.y - point.y;
 
                 // Get zone color for border styling
                 const zoneName = feature.properties.zone || feature.properties.RPPAREA1?.trim();
@@ -634,37 +649,27 @@ export class LayerManager {
                 // Create popup content with zone color
                 const content = this.createZoneHoverPopup(feature.properties, zoneColor);
 
-                // Use CSS class to flip popup when more space below
-                const popupBelow = spaceBelow > spaceAbove;
-                const className = popupBelow ? 'zone-popup zone-popup-below' : 'zone-popup';
-
-                hoverPopup = L.popup({
-                    closeButton: false,
-                    autoClose: false,
-                    closeOnClick: false,
-                    className: className,
-                    offset: popupBelow ? [0, 0] : [0, 0],
-                    autoPan: false
+                L.popup({
+                    className: 'zone-popup',
+                    closeButton: true
                 })
                     .setLatLng(e.latlng)
                     .setContent(content)
                     .openOn(this.map);
+            });
 
-                // Highlight zone
-                layer.setStyle({
-                    weight: 4,
-                    opacity: 1,
-                    fillOpacity: 0.4
-                });
+            // Simple hover highlight (desktop only, not critical for mobile)
+            layer.on('mouseover', () => {
+                if (!layer._isFiltered) {
+                    layer.setStyle({
+                        weight: 4,
+                        opacity: 1,
+                        fillOpacity: 0.4
+                    });
+                }
             });
 
             layer.on('mouseout', () => {
-                // Remove hover popup
-                if (hoverPopup) {
-                    this.map.closePopup(hoverPopup);
-                    hoverPopup = null;
-                }
-
                 // Restore appropriate style based on filter state
                 const baseStyle = this.getFeatureStyle(layerName, feature);
                 if (layer._isFiltered) {
@@ -672,41 +677,6 @@ export class LayerManager {
                 } else {
                     layer.setStyle(baseStyle);
                 }
-            });
-
-            // Handle clicks on zones - forward to streets if any at this location
-            layer.on('click', (e) => {
-                // Check if there are street features at this location
-                const streetLayers = ['streetSweeping', 'blueZones'];
-                let foundStreet = false;
-
-                for (const streetLayerName of streetLayers) {
-                    const streetLayer = this.layerGroups.get(streetLayerName);
-                    if (!streetLayer) continue;
-
-                    // Find features at clicked point
-                    streetLayer.eachLayer((streetFeature) => {
-                        if (foundStreet) return;
-
-                        // Check if this feature is close to the clicked point
-                        const bounds = streetFeature.getBounds?.();
-                        if (bounds && bounds.contains(e.latlng)) {
-                            // Ensure feature and properties exist before showing popup
-                            const props = streetFeature.feature?.properties;
-                            if (!props) return;
-
-                            const content = this.createFeaturePopup(streetLayerName, props);
-                            L.popup()
-                                .setLatLng(e.latlng)
-                                .setContent(content)
-                                .openOn(this.map);
-                            foundStreet = true;
-                        }
-                    });
-
-                    if (foundStreet) break;
-                }
-                // If no street found, do nothing (click is ignored on zone)
             });
         } else {
             // Other layers: Use click popup
