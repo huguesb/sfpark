@@ -241,34 +241,28 @@ export class CanvasStreetLayer extends L.Layer {
         this._canvas = L.DomUtil.create('canvas', 'canvas-street-layer');
         this._ctx = this._canvas.getContext('2d');
 
-        // Style canvas - fixed position in container coordinates
+        // Style canvas
         this._canvas.style.position = 'absolute';
-        this._canvas.style.top = '0';
-        this._canvas.style.left = '0';
         this._canvas.style.pointerEvents = 'auto';
-        // z-index between overlayPane (400) and markerPane (600), below popupPane (700)
-        this._canvas.style.zIndex = '450';
 
-        // Add to mapPane so we're in the same stacking context as other panes
-        map.getPane('mapPane').appendChild(this._canvas);
+        // Add to overlayPane (z-index 400, below popupPane 700)
+        // This pane is inside mapPane, so it gets CSS transforms during pan/zoom
+        map.getPane('overlayPane').appendChild(this._canvas);
 
-        // Set initial size
-        this._resize();
-
-        // Event handlers
-        // mapPane handles pan/zoom transforms, we just redraw when done
+        // Event handlers - Leaflet handles transforms, we just redraw when done
         map.on('moveend', this._onMoveEnd, this);
         map.on('resize', this._resize, this);
 
-        // Click handler - use canvas click for reliable coordinates
-        L.DomEvent.on(this._canvas, 'click', this._onCanvasClick, this);
+        // Click handler - use map click for accurate latlng
+        map.on('click', this._onMapClick, this);
 
-        // Hover handler
+        // Hover handler on canvas
         L.DomEvent.on(this._canvas, 'mousemove', this._onMouseMove, this);
         L.DomEvent.on(this._canvas, 'mouseout', this._onMouseOut, this);
 
         // Initial render
         this._updateColors();
+        this._resetCanvasPosition();
         this._render();
 
         return this;
@@ -277,8 +271,8 @@ export class CanvasStreetLayer extends L.Layer {
     onRemove(map) {
         map.off('moveend', this._onMoveEnd, this);
         map.off('resize', this._resize, this);
+        map.off('click', this._onMapClick, this);
 
-        L.DomEvent.off(this._canvas, 'click', this._onCanvasClick, this);
         L.DomEvent.off(this._canvas, 'mousemove', this._onMouseMove, this);
         L.DomEvent.off(this._canvas, 'mouseout', this._onMouseOut, this);
 
@@ -290,17 +284,31 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     _resize() {
-        const size = this._map.getSize();
-        this._canvas.width = size.x;
-        this._canvas.height = size.y;
+        this._resetCanvasPosition();
         this._render();
     }
 
     _onMoveEnd() {
-        // Redraw after pan/zoom completes
-        // Note: During pan/zoom, mapPane CSS transform moves our canvas with the map.
-        // Edges may clip until redraw. Zoom scaling won't match perfectly until redraw.
+        // After pan/zoom, reposition canvas and redraw
+        // During animation, Leaflet CSS-transforms the pane, which may cause
+        // edge clipping and incorrect zoom scaling until we redraw here
+        this._resetCanvasPosition();
         this._render();
+    }
+
+    _resetCanvasPosition() {
+        // Size canvas to cover viewport
+        const size = this._map.getSize();
+        this._canvas.width = size.x;
+        this._canvas.height = size.y;
+
+        // Position canvas at current viewport origin in layer coordinates
+        // This is where container point (0,0) maps to in layer space
+        const topLeft = this._map.containerPointToLayerPoint([0, 0]);
+        L.DomUtil.setPosition(this._canvas, topLeft);
+
+        // Store for coordinate conversion during drawing
+        this._canvasOrigin = topLeft;
     }
 
     // =========================================================================
@@ -378,21 +386,20 @@ export class CanvasStreetLayer extends L.Layer {
      */
     _drawBatch(ctx, segments, color) {
         const map = this._map;
-        // Canvas is in mapPane, so we draw in layer coordinates
-        // But canvas is positioned at container (0,0), so offset by pane position
-        const panePos = map.getPane('mapPane')._leaflet_pos || { x: 0, y: 0 };
+        const origin = this._canvasOrigin;
 
         ctx.strokeStyle = color;
         ctx.beginPath();
 
         for (const seg of segments) {
             const coords = seg.coords;
-            const first = map.latLngToContainerPoint([coords[0][1], coords[0][0]]);
-            ctx.moveTo(first.x - panePos.x, first.y - panePos.y);
+            // Convert to layer point, then to canvas coordinates (relative to canvas origin)
+            const first = map.latLngToLayerPoint([coords[0][1], coords[0][0]]);
+            ctx.moveTo(first.x - origin.x, first.y - origin.y);
 
             for (let i = 1; i < coords.length; i++) {
-                const pt = map.latLngToContainerPoint([coords[i][1], coords[i][0]]);
-                ctx.lineTo(pt.x - panePos.x, pt.y - panePos.y);
+                const pt = map.latLngToLayerPoint([coords[i][1], coords[i][0]]);
+                ctx.lineTo(pt.x - origin.x, pt.y - origin.y);
             }
         }
 
@@ -403,32 +410,28 @@ export class CanvasStreetLayer extends L.Layer {
     // Hit Testing & Interaction
     // =========================================================================
 
-    _onCanvasClick(e) {
-        // Canvas is in mapPane, so offset by pane position to get container coords
-        const panePos = this._map.getPane('mapPane')._leaflet_pos || { x: 0, y: 0 };
-        const containerX = e.offsetX + panePos.x;
-        const containerY = e.offsetY + panePos.y;
-
-        const segment = this._hitTest(containerX, containerY);
+    _onMapClick(e) {
+        // Map click gives us latlng directly - use for hit testing
+        const segment = this._hitTestLatLng(e.latlng);
 
         if (segment) {
-            const latlng = this._map.containerPointToLatLng([containerX, containerY]);
             const content = this.popupFn(segment.props, segment.color);
 
             L.popup({ className: 'street-popup', closeButton: true })
-                .setLatLng(latlng)
+                .setLatLng(e.latlng)
                 .setContent(content)
                 .openOn(this._map);
         }
     }
 
     _onMouseMove(e) {
-        // Canvas is in mapPane, so offset by pane position to get container coords
-        const panePos = this._map.getPane('mapPane')._leaflet_pos || { x: 0, y: 0 };
-        const containerX = e.offsetX + panePos.x;
-        const containerY = e.offsetY + panePos.y;
+        // Canvas mousemove: convert canvas offset to latlng for hit test
+        // Canvas is positioned at _canvasOrigin in layer coordinates
+        const origin = this._canvasOrigin;
+        const layerPoint = L.point(e.offsetX + origin.x, e.offsetY + origin.y);
+        const latlng = this._map.layerPointToLatLng(layerPoint);
 
-        const segment = this._hitTest(containerX, containerY);
+        const segment = this._hitTestLatLng(latlng);
         this._canvas.style.cursor = segment ? 'pointer' : '';
     }
 
@@ -437,38 +440,39 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     /**
-     * Find segment at screen coordinates
-     * @param {number} x Container X coordinate
-     * @param {number} y Container Y coordinate
+     * Find segment at given latlng
+     * @param {L.LatLng} latlng Location to test
      * @param {number} tolerance Pixel tolerance (default 10)
      * @returns {Object|null} Segment or null
      */
-    _hitTest(x, y, tolerance = 10) {
+    _hitTestLatLng(latlng, tolerance = 10) {
         const map = this._map;
-        const clickLatLng = map.containerPointToLatLng([x, y]);
 
         // Convert pixel tolerance to approximate degrees at this latitude
         const zoom = map.getZoom();
-        const metersPerPixel = 40075016.686 * Math.cos(clickLatLng.lat * Math.PI / 180) / Math.pow(2, zoom + 8);
+        const metersPerPixel = 40075016.686 * Math.cos(latlng.lat * Math.PI / 180) / Math.pow(2, zoom + 8);
         const toleranceMeters = tolerance * metersPerPixel;
         const toleranceDeg = toleranceMeters / 111320; // Rough conversion
 
-        // Query nearby segments
+        // Query nearby segments from R-tree
         const nearby = this.tree.search({
-            minX: clickLatLng.lng - toleranceDeg,
-            minY: clickLatLng.lat - toleranceDeg,
-            maxX: clickLatLng.lng + toleranceDeg,
-            maxY: clickLatLng.lat + toleranceDeg
+            minX: latlng.lng - toleranceDeg,
+            minY: latlng.lat - toleranceDeg,
+            maxX: latlng.lng + toleranceDeg,
+            maxY: latlng.lat + toleranceDeg
         });
 
         if (nearby.length === 0) return null;
+
+        // Convert click to container point for pixel-distance calculation
+        const clickPt = map.latLngToContainerPoint(latlng);
 
         // Find closest segment (in screen pixels)
         let closest = null;
         let closestDist = Infinity;
 
         for (const seg of nearby) {
-            const dist = this._pointToPolylinePixelDist(x, y, seg.coords);
+            const dist = this._pointToPolylinePixelDist(clickPt.x, clickPt.y, seg.coords);
             if (dist < closestDist) {
                 closestDist = dist;
                 closest = seg;
@@ -479,7 +483,7 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     /**
-     * Calculate distance from screen point to polyline in pixels
+     * Calculate distance from container point to polyline in pixels
      */
     _pointToPolylinePixelDist(px, py, coords) {
         const map = this._map;
