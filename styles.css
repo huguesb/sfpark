@@ -287,6 +287,124 @@ body {
     content: '...';
 }
 
+/* Day Filter Dropdown */
+.layer-toggle {
+    position: relative;
+}
+
+.day-filter-btn {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--border-color);
+    background: white;
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s;
+}
+
+.day-filter-btn:hover:not(:disabled) {
+    background: var(--bg-gray);
+    border-color: var(--primary-color);
+}
+
+.day-filter-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.day-filter-btn svg {
+    transition: transform 0.2s;
+}
+
+.day-filter-btn.active svg {
+    transform: rotate(180deg);
+}
+
+.day-filter-dropdown {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    margin-top: 4px;
+    background: white;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    padding: 12px;
+    min-width: 180px;
+    z-index: 1000;
+}
+
+.day-filter-dropdown.show {
+    display: block;
+}
+
+.day-filter-header {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.day-filter-item {
+    display: flex;
+    align-items: center;
+    padding: 6px 8px;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: background-color 0.15s;
+}
+
+.day-filter-item:hover {
+    background-color: var(--bg-gray);
+}
+
+.day-filter-item input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin-right: 8px;
+    cursor: pointer;
+}
+
+.day-filter-item span {
+    font-size: 14px;
+    user-select: none;
+}
+
+.day-filter-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-color);
+}
+
+.day-filter-action {
+    flex: 1;
+    padding: 4px 8px;
+    font-size: 12px;
+    background: var(--bg-gray);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.day-filter-action:hover {
+    background: var(--primary-color);
+    color: white;
+    border-color: var(--primary-color);
+}
+
 /* Filters Section */
 .filters-section {
     padding: 16px;

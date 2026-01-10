@@ -189,7 +189,7 @@ export class SmartViewController {
      * Apply zone filter to RPP layer
      */
     applyZoneFilter() {
-        const layer = this.layerManager.activeLayers.get('parkingRegulations');
+        const layer = this.layerManager.layerGroups.get('parkingRegulations');
         if (!layer) {
             console.warn('RPP layer not loaded yet, cannot apply filter');
             return;
@@ -305,7 +305,7 @@ export class SmartViewController {
      * Refresh street sweeping layer to apply new colors
      */
     refreshStreetSweeping() {
-        const layer = this.layerManager.activeLayers.get('streetSweeping');
+        const layer = this.layerManager.layerGroups.get('streetSweeping');
         if (!layer) {
             console.warn('Street sweeping layer not loaded, cannot refresh colors');
             return;

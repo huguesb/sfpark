@@ -29,6 +29,9 @@ export class UIController {
         // Layer toggles
         this.initializeLayerToggles();
 
+        // Day filter dropdown for street sweeping
+        this.initializeDayFilterDropdown();
+
         // Search
         this.initializeSearch();
 
@@ -36,6 +39,72 @@ export class UIController {
         this.initializeRefreshButton();
 
         console.log('UI event listeners initialized');
+    }
+
+    /**
+     * Initialize day filter dropdown for street sweeping
+     */
+    initializeDayFilterDropdown() {
+        const sweepingCheckbox = document.getElementById('layer-sweeping');
+        const filterBtn = document.getElementById('sweeping-filter-btn');
+        const dropdown = document.getElementById('sweeping-filter-dropdown');
+        const selectAllBtn = document.getElementById('select-all-days');
+        const clearAllBtn = document.getElementById('clear-all-days');
+        const dayCheckboxes = document.querySelectorAll('.filter-sweeping-day');
+
+        if (!sweepingCheckbox || !filterBtn || !dropdown) return;
+
+        // Enable/disable filter button based on checkbox state
+        sweepingCheckbox.addEventListener('change', () => {
+            filterBtn.disabled = !sweepingCheckbox.checked;
+            if (!sweepingCheckbox.checked) {
+                dropdown.classList.remove('show');
+                filterBtn.classList.remove('active');
+            }
+        });
+
+        // Toggle dropdown
+        filterBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const isOpen = dropdown.classList.toggle('show');
+            filterBtn.classList.toggle('active', isOpen);
+        });
+
+        // Close dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            if (!dropdown.contains(e.target) && e.target !== filterBtn) {
+                dropdown.classList.remove('show');
+                filterBtn.classList.remove('active');
+            }
+        });
+
+        // Prevent dropdown from closing when clicking inside
+        dropdown.addEventListener('click', (e) => {
+            e.stopPropagation();
+        });
+
+        // Apply filters when day checkboxes change
+        dayCheckboxes.forEach(checkbox => {
+            checkbox.addEventListener('change', () => {
+                this.applyLayerFilters('streetSweeping');
+            });
+        });
+
+        // Select all days
+        selectAllBtn.addEventListener('click', () => {
+            dayCheckboxes.forEach(cb => {
+                cb.checked = true;
+            });
+            this.applyLayerFilters('streetSweeping');
+        });
+
+        // Clear all days
+        clearAllBtn.addEventListener('click', () => {
+            dayCheckboxes.forEach(cb => {
+                cb.checked = false;
+            });
+            this.applyLayerFilters('streetSweeping');
+        });
     }
 
     /**
@@ -501,36 +570,8 @@ export class UIController {
      * @param {Object} layerData GeoJSON data
      */
     generateSweepingFilters(container, layerData) {
-        // Day of week filter
-        const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-
-        const checkboxContainer = document.createElement('div');
-        checkboxContainer.className = 'filter-checkboxes';
-
-        const dayLabel = document.createElement('div');
-        dayLabel.textContent = 'Days:';
-        dayLabel.style.fontWeight = 'bold';
-        dayLabel.style.marginBottom = '8px';
-        container.appendChild(dayLabel);
-
-        days.forEach(day => {
-            const label = document.createElement('label');
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.value = day;
-            checkbox.className = 'filter-sweeping-day';
-            checkbox.checked = true;
-
-            checkbox.addEventListener('change', () => {
-                this.applyLayerFilters('streetSweeping');
-            });
-
-            label.appendChild(checkbox);
-            label.appendChild(document.createTextNode(day));
-            checkboxContainer.appendChild(label);
-        });
-
-        container.appendChild(checkboxContainer);
+        // Filters are now inline in the layer toggle (see day-filter-dropdown in HTML)
+        // No need to generate separate filter section
     }
 
     /**
