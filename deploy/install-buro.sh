@@ -34,5 +34,5 @@ sudo cp \
 sudo systemctl daemon-reload
 sudo systemctl enable --now sfpark-gen.timer
 
-echo "Running initial generation..."
-sudo systemctl start sfpark-gen.service
+echo "Kicking off data generation (background)..."
+sudo systemctl start --no-block sfpark-gen.service
