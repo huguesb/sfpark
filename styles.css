@@ -685,9 +685,11 @@ body {
 
 /* Zone dropdown color styling */
 #rpp-zone-select option {
-    font-weight: normal;
+    padding: 4px 8px;
 }
 
+/* Note: Browser support for styling <option> elements is limited.
+   Colors are applied via inline styles in the HTML for better compatibility. */
 #rpp-zone-select option[data-color] {
     font-weight: 600;
 }

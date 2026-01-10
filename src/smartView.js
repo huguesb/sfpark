@@ -265,10 +265,11 @@ export class SmartViewController {
         let html = '<option value="">Show all</option>';
         html += '<option value="none">None</option>';
 
-        // Add zones with color-coded prefix
+        // Add zones with color-coded prefix and inline styles
         html += zones.map(z => {
             const color = this.layerManager.getZoneColorByName(z);
-            return `<option value="${z}" data-color="${color}">● Zone ${z}</option>`;
+            // Use inline style for better browser support
+            return `<option value="${z}" style="color: ${color}; font-weight: 600;" data-color="${color}">■ Zone ${z}</option>`;
         }).join('');
 
         return html;

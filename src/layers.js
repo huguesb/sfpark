@@ -14,14 +14,15 @@ export class LayerManager {
         this.activeFilters = new Map(); // Stores active filters per layer
 
         // Create custom panes for layer ordering
-        // Zones should be below streets so street clicks work
+        // Zones above streets for hover interaction, but use pointer-events for click-through
         if (!this.map.getPane('zonesPane')) {
             const zonesPane = this.map.createPane('zonesPane');
-            zonesPane.style.zIndex = 400; // Below overlays (default 400)
+            zonesPane.style.zIndex = 450; // Above streets for hover
+            zonesPane.style.pointerEvents = 'auto'; // Allow hover events
         }
         if (!this.map.getPane('streetsPane')) {
             const streetsPane = this.map.createPane('streetsPane');
-            streetsPane.style.zIndex = 450; // Above zones, below markers (default 600)
+            streetsPane.style.zIndex = 400; // Below zones but still interactive
         }
     }
 
@@ -551,6 +552,14 @@ export class LayerManager {
                 // Don't show popup or highlight for filtered-out zones
                 if (layer._isFiltered) return;
 
+                // Temporarily enable pointer events for hover interaction
+                if (layer.getElement) {
+                    const element = layer.getElement();
+                    if (element) {
+                        element.style.pointerEvents = 'auto';
+                    }
+                }
+
                 // Calculate smart popup positioning
                 const point = this.map.latLngToContainerPoint(e.latlng);
                 const mapSize = this.map.getSize();
@@ -597,6 +606,38 @@ export class LayerManager {
                 } else {
                     layer.setStyle(baseStyle);
                 }
+            });
+
+            // Handle clicks on zones - forward to streets if any at this location
+            layer.on('click', (e) => {
+                // Check if there are street features at this location
+                const streetLayers = ['streetSweeping', 'blueZones'];
+                let foundStreet = false;
+
+                for (const streetLayerName of streetLayers) {
+                    const streetLayer = this.layerGroups.get(streetLayerName);
+                    if (!streetLayer) continue;
+
+                    // Find features at clicked point
+                    streetLayer.eachLayer((streetFeature) => {
+                        if (foundStreet) return;
+
+                        // Check if this feature is close to the clicked point
+                        const bounds = streetFeature.getBounds?.();
+                        if (bounds && bounds.contains(e.latlng)) {
+                            // Show street popup instead of zone
+                            const content = this.createFeaturePopup(streetLayerName, streetFeature.feature.properties);
+                            L.popup()
+                                .setLatLng(e.latlng)
+                                .setContent(content)
+                                .openOn(this.map);
+                            foundStreet = true;
+                        }
+                    });
+
+                    if (foundStreet) break;
+                }
+                // If no street found, do nothing (click is ignored on zone)
             });
         } else {
             // Other layers: Use click popup
