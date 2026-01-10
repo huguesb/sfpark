@@ -183,46 +183,13 @@ export class LayerManager {
     /**
      * Refresh layers that use viewport filtering
      * Called when map viewport changes
+     *
+     * NOTE: Viewport filtering disabled - all features rendered at once for consistent
+     * performance. The Canvas renderer handles 38K features efficiently.
      */
     refreshViewportFilteredLayers() {
-        // Only needed for large datasets on mobile
-        if (this._isRefreshing) return;
-
-        const streetSweepingLayer = this.layerGroups.get('streetSweeping');
-        if (!streetSweepingLayer) return;
-
-        const data = this.layers.get('streetSweeping');
-        if (!data || !data.features || data.features.length <= 10000) return;
-
-        this._isRefreshing = true;
-
-        try {
-            console.log('Refreshing street sweeping layer for new viewport...');
-
-            // Clear and remove old layer
-            if (streetSweepingLayer.clearLayers) {
-                streetSweepingLayer.clearLayers();
-            }
-            if (this.map.hasLayer(streetSweepingLayer)) {
-                this.map.removeLayer(streetSweepingLayer);
-            }
-
-            // Create new layer with updated viewport
-            const newLayer = this.createLayerGroup('streetSweeping', data);
-            this.layerGroups.set('streetSweeping', newLayer);
-            this.map.addLayer(newLayer);
-
-            // Notify SmartViewController to refresh colors on the new layer
-            // (dispatches custom event that SmartViewController listens for)
-            window.dispatchEvent(new CustomEvent('sfpark:layerRecreated', {
-                detail: { layerName: 'streetSweeping' }
-            }));
-
-        } catch (error) {
-            console.error('Error refreshing viewport layers:', error);
-        } finally {
-            this._isRefreshing = false;
-        }
+        // Viewport filtering disabled - render all features
+        return;
     }
 
     /**
@@ -426,14 +393,8 @@ export class LayerManager {
             return this.createVectorGridLayer(layerName, data);
         }
 
-        // For large datasets, only render features in viewport
+        // Render all features (no viewport filtering - Canvas renderer handles 38K efficiently)
         let processedData = data;
-        if (layerName === 'streetSweeping' && data.features && data.features.length > 10000) {
-            const bounds = this.map.getBounds();
-            const originalCount = data.features.length;
-            processedData = this.filterByViewport(data, bounds);
-            console.log(`Viewport filtering: ${originalCount} → ${processedData.features.length} features (${((processedData.features.length/originalCount)*100).toFixed(1)}%)`);
-        }
 
         // For street sweeping, transform coordinates to show both sides as parallel lines
         // Cache offset coordinates on features to avoid recalculating on every viewport refresh
