@@ -151,7 +151,12 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON) (StreetSweepingByDay, erro
 		}
 
 		// Coordinates with reduced precision
-		sf.C = reduceLineStringCoords(f.Geometry.Coordinates)
+		// Skip features with null/invalid geometry (source API sometimes has these)
+		coords := reduceLineStringCoords(f.Geometry.Coordinates)
+		if coords == nil || len(coords) < 2 {
+			continue
+		}
+		sf.C = coords
 
 		output[dayKey] = append(output[dayKey], sf)
 	}

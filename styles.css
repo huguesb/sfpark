@@ -681,13 +681,22 @@ body {
     display: none !important;
 }
 
-/* Touch targets for mobile */
+/* Touch targets for mobile - but NOT for compact smart controls */
 @media (max-width: 767px) {
     button,
     a,
     input[type="checkbox"] {
         min-width: 44px;
         min-height: 44px;
+    }
+
+    /* Override for compact smart controls - these have their own sizing */
+    .smart-controls button,
+    .smart-controls input[type="checkbox"],
+    .smart-controls input[type="date"],
+    .smart-controls input[type="time"] {
+        min-width: unset;
+        min-height: unset;
     }
 }
 
