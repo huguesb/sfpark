@@ -296,6 +296,9 @@ export class SmartViewController {
         predictTime.addEventListener('change', (e) => {
             this.setPredictedDateTime(this.predictedDate, e.target.value);
         });
+
+        // Holiday indicator click (to show date picker)
+        this._setupHolidayIndicatorClick();
     }
 
     /**
@@ -384,20 +387,39 @@ export class SmartViewController {
 
     /**
      * Update the holiday indicator based on selected date
+     * Shows holiday indicator over the date picker when it's a holiday
      * @param {Date} date Selected date
      */
     updateHolidayIndicator(date) {
         const indicator = document.getElementById('holiday-indicator');
-        if (!indicator) return;
+        const datePicker = document.getElementById('predict-date');
+        if (!indicator || !datePicker) return;
 
         if (this.isHoliday(date)) {
             const holidayName = this.getHolidayName(date);
             indicator.textContent = holidayName;
-            indicator.title = `${holidayName} - Regular street cleaning suspended`;
+            indicator.title = `${holidayName} - Click to change date`;
             indicator.classList.remove('hidden');
+            datePicker.classList.add('hidden');
         } else {
             indicator.classList.add('hidden');
+            datePicker.classList.remove('hidden');
         }
+    }
+
+    /**
+     * Set up click handler for holiday indicator to show date picker
+     */
+    _setupHolidayIndicatorClick() {
+        const indicator = document.getElementById('holiday-indicator');
+        const datePicker = document.getElementById('predict-date');
+        if (!indicator || !datePicker) return;
+
+        indicator.addEventListener('click', () => {
+            indicator.classList.add('hidden');
+            datePicker.classList.remove('hidden');
+            datePicker.showPicker?.() || datePicker.focus();
+        });
     }
 
     /**
