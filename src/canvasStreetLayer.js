@@ -256,10 +256,8 @@ export class CanvasStreetLayer extends L.Layer {
         this._resize();
 
         // Event handlers
-        map.on('movestart', this._onMoveStart, this);
-        map.on('move', this._onMove, this);
+        // mapPane handles pan/zoom transforms, we just redraw when done
         map.on('moveend', this._onMoveEnd, this);
-        map.on('zoomanim', this._onZoomAnim, this);
         map.on('resize', this._resize, this);
 
         // Click handler - use canvas click for reliable coordinates
@@ -277,10 +275,7 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     onRemove(map) {
-        map.off('movestart', this._onMoveStart, this);
-        map.off('move', this._onMove, this);
         map.off('moveend', this._onMoveEnd, this);
-        map.off('zoomanim', this._onZoomAnim, this);
         map.off('resize', this._resize, this);
 
         L.DomEvent.off(this._canvas, 'click', this._onCanvasClick, this);
@@ -301,44 +296,11 @@ export class CanvasStreetLayer extends L.Layer {
         this._render();
     }
 
-    _onMoveStart() {
-        // Record reference point for pan offset calculation
-        this._dragStartCenter = this._map.getCenter();
-        this._dragStartPx = this._map.latLngToContainerPoint(this._dragStartCenter);
-    }
-
-    _onMove() {
-        // During drag, apply CSS translate to follow the map
-        if (!this._dragStartCenter) return;
-
-        const currentPx = this._map.latLngToContainerPoint(this._dragStartCenter);
-        const dx = currentPx.x - this._dragStartPx.x;
-        const dy = currentPx.y - this._dragStartPx.y;
-
-        this._canvas.style.transform = `translate(${dx}px, ${dy}px)`;
-    }
-
     _onMoveEnd() {
-        // Reset transform and redraw at final position
-        this._canvas.style.transform = '';
-        this._canvas.style.transformOrigin = '';
-        this._dragStartCenter = null;
+        // Redraw after pan/zoom completes
+        // Note: During pan/zoom, mapPane CSS transform moves our canvas with the map.
+        // Edges may clip until redraw. Zoom scaling won't match perfectly until redraw.
         this._render();
-    }
-
-    _onZoomAnim(e) {
-        // During zoom animation, apply scale + translate to match map
-        if (!this._lastRenderZoom) return;
-
-        const map = this._map;
-        const scale = map.getZoomScale(e.zoom, this._lastRenderZoom);
-
-        // Zoom around the animation center point
-        const center = e.center;
-        const centerPx = map.latLngToContainerPoint(center);
-
-        this._canvas.style.transformOrigin = `${centerPx.x}px ${centerPx.y}px`;
-        this._canvas.style.transform = `scale(${scale})`;
     }
 
     // =========================================================================
@@ -351,9 +313,6 @@ export class CanvasStreetLayer extends L.Layer {
         const ctx = this._ctx;
         const map = this._map;
         const bounds = map.getBounds();
-
-        // Track zoom for animation scaling
-        this._lastRenderZoom = map.getZoom();
 
         // Clear canvas
         ctx.clearRect(0, 0, this._canvas.width, this._canvas.height);
@@ -419,6 +378,9 @@ export class CanvasStreetLayer extends L.Layer {
      */
     _drawBatch(ctx, segments, color) {
         const map = this._map;
+        // Canvas is in mapPane, so we draw in layer coordinates
+        // But canvas is positioned at container (0,0), so offset by pane position
+        const panePos = map.getPane('mapPane')._leaflet_pos || { x: 0, y: 0 };
 
         ctx.strokeStyle = color;
         ctx.beginPath();
@@ -426,11 +388,11 @@ export class CanvasStreetLayer extends L.Layer {
         for (const seg of segments) {
             const coords = seg.coords;
             const first = map.latLngToContainerPoint([coords[0][1], coords[0][0]]);
-            ctx.moveTo(first.x, first.y);
+            ctx.moveTo(first.x - panePos.x, first.y - panePos.y);
 
             for (let i = 1; i < coords.length; i++) {
                 const pt = map.latLngToContainerPoint([coords[i][1], coords[i][0]]);
-                ctx.lineTo(pt.x, pt.y);
+                ctx.lineTo(pt.x - panePos.x, pt.y - panePos.y);
             }
         }
 
@@ -442,11 +404,15 @@ export class CanvasStreetLayer extends L.Layer {
     // =========================================================================
 
     _onCanvasClick(e) {
-        // Canvas is at (0,0) in container, so offsetX/Y are container coords
-        const segment = this._hitTest(e.offsetX, e.offsetY);
+        // Canvas is in mapPane, so offset by pane position to get container coords
+        const panePos = this._map.getPane('mapPane')._leaflet_pos || { x: 0, y: 0 };
+        const containerX = e.offsetX + panePos.x;
+        const containerY = e.offsetY + panePos.y;
+
+        const segment = this._hitTest(containerX, containerY);
 
         if (segment) {
-            const latlng = this._map.containerPointToLatLng([e.offsetX, e.offsetY]);
+            const latlng = this._map.containerPointToLatLng([containerX, containerY]);
             const content = this.popupFn(segment.props, segment.color);
 
             L.popup({ className: 'street-popup', closeButton: true })
@@ -457,8 +423,12 @@ export class CanvasStreetLayer extends L.Layer {
     }
 
     _onMouseMove(e) {
-        // Canvas is at (0,0) in container, so offsetX/Y are container coords
-        const segment = this._hitTest(e.offsetX, e.offsetY);
+        // Canvas is in mapPane, so offset by pane position to get container coords
+        const panePos = this._map.getPane('mapPane')._leaflet_pos || { x: 0, y: 0 };
+        const containerX = e.offsetX + panePos.x;
+        const containerY = e.offsetY + panePos.y;
+
+        const segment = this._hitTest(containerX, containerY);
         this._canvas.style.cursor = segment ? 'pointer' : '';
     }
 
