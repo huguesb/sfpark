@@ -57,6 +57,7 @@ export class ViewportController {
         this._pinchStartDist = null;
         this._pinchStartZoom = null;
         this._touches = new Map();
+        this._tapStart = null; // Track potential tap: { x, y, time }
 
         // Momentum state
         this._velocity = { x: 0, y: 0 };
@@ -65,6 +66,9 @@ export class ViewportController {
 
         // Change listeners
         this._listeners = [];
+
+        // Tap callback (for mobile click handling)
+        this._tapCallback = null;
 
         // Bind methods
         this._onMouseDown = this._onMouseDown.bind(this);
@@ -124,6 +128,14 @@ export class ViewportController {
     /**
      * Convert lat/lng to world coordinates (Web Mercator, 0-256 at zoom 0)
      * Use this at external API boundaries to convert incoming lat/lng.
+     *
+     * Formula must match Go backend (process.go latLngToWorld):
+     *   x = (lng + 180) / 360 * 256
+     *   y = (1 - log(tan(latRad) + sec(latRad)) / π) / 2 * 256
+     *
+     * These are mathematically equivalent via identity:
+     *   (1 + sin) / (1 - sin) = (tan + sec)²
+     *
      * @param {number} lat Latitude
      * @param {number} lng Longitude
      * @returns {{x: number, y: number}} World coordinates
@@ -406,11 +418,22 @@ export class ViewportController {
             const worldY = this._topLeftWorld.y + pivotY / scale;
             this.setZoomToWorld(zoom, worldX, worldY, pivotX, pivotY);
         } else {
+            // Zoom while preserving the current center
             const effectiveMinZoom = this._getEffectiveMinZoom();
             const newZoom = Math.max(effectiveMinZoom, Math.min(this.maxZoom, zoom));
             if (newZoom === this.zoom) return;
+
+            // Calculate current center in world coords
+            const oldScale = Math.pow(2, this.zoom);
+            const centerWorldX = this._topLeftWorld.x + (this.width / 2) / oldScale;
+            const centerWorldY = this._topLeftWorld.y + (this.height / 2) / oldScale;
+
+            // Update zoom and recalculate topLeft to preserve center
             this.zoom = newZoom;
-            this._setTopLeftWorld(this._topLeftWorld.x, this._topLeftWorld.y);
+            const newScale = Math.pow(2, newZoom);
+            const newTopLeftX = centerWorldX - (this.width / 2) / newScale;
+            const newTopLeftY = centerWorldY - (this.height / 2) / newScale;
+            this._setTopLeftWorld(newTopLeftX, newTopLeftY);
         }
     }
 
@@ -459,16 +482,26 @@ export class ViewportController {
      * @param {number} height New height
      */
     resize(width, height) {
+        // Calculate current center before changing dimensions
+        const scale = this._getScale();
+        const centerWorldX = this._topLeftWorld.x + (this.width / 2) / scale;
+        const centerWorldY = this._topLeftWorld.y + (this.height / 2) / scale;
+
+        // Update dimensions
         this.width = width;
         this.height = height;
 
-        // Re-validate zoom and top-left for new viewport size
+        // Re-validate zoom for new viewport size
         const effectiveMinZoom = this._getEffectiveMinZoom();
         if (this.zoom < effectiveMinZoom) {
             this.zoom = effectiveMinZoom;
         }
-        // Re-clamp top-left to bounds
-        this._setTopLeftWorld(this._topLeftWorld.x, this._topLeftWorld.y);
+
+        // Recalculate top-left to preserve center
+        const newScale = this._getScale();
+        const newTopLeftX = centerWorldX - (this.width / 2) / newScale;
+        const newTopLeftY = centerWorldY - (this.height / 2) / newScale;
+        this._setTopLeftWorld(newTopLeftX, newTopLeftY);
     }
 
     // =========================================================================
@@ -567,8 +600,24 @@ export class ViewportController {
         this._onWheelCallback = callback;
     }
 
+    setTapCallback(callback) {
+        this._tapCallback = callback;
+    }
+
     _onTouchStart(e) {
         e.preventDefault();
+
+        // Track potential tap (single touch only)
+        if (e.touches.length === 1) {
+            const touch = e.touches[0];
+            this._tapStart = {
+                x: touch.clientX,
+                y: touch.clientY,
+                time: performance.now()
+            };
+        } else {
+            this._tapStart = null;
+        }
         this._stopMomentum();
 
         for (const touch of e.changedTouches) {
@@ -594,6 +643,16 @@ export class ViewportController {
 
     _onTouchMove(e) {
         e.preventDefault();
+
+        // Cancel tap if moved too far
+        if (this._tapStart && e.touches.length === 1) {
+            const touch = e.touches[0];
+            const dx = touch.clientX - this._tapStart.x;
+            const dy = touch.clientY - this._tapStart.y;
+            if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+                this._tapStart = null;
+            }
+        }
 
         // Update touch positions
         for (const touch of e.changedTouches) {
@@ -649,6 +708,18 @@ export class ViewportController {
     }
 
     _onTouchEnd(e) {
+        // Check for tap before clearing touch state
+        if (this._tapStart && e.changedTouches.length === 1 && this._touches.size === 1) {
+            const elapsed = performance.now() - this._tapStart.time;
+            if (elapsed < 300) { // Quick tap (< 300ms)
+                const touch = e.changedTouches[0];
+                if (this._tapCallback) {
+                    this._tapCallback(touch.clientX, touch.clientY);
+                }
+            }
+        }
+        this._tapStart = null;
+
         for (const touch of e.changedTouches) {
             this._touches.delete(touch.identifier);
         }

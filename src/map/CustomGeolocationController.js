@@ -24,9 +24,10 @@ export class CustomGeolocationController {
         return new Promise((resolve) => {
             navigator.geolocation.getCurrentPosition(
                 (position) => {
-                    console.log('Geolocation granted');
+                    const lat = position.coords.latitude;
+                    const lng = position.coords.longitude;
                     this.updateUserLocation(position.coords);
-                    this.map.setCenter(position.coords.latitude, position.coords.longitude);
+                    this.map.setCenter(lat, lng);
                     this.map.setZoom(16);
                     resolve(position.coords);
                 },

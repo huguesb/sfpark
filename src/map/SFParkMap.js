@@ -117,6 +117,7 @@ export class SFParkMap {
 
         // Current popup
         this._activePopup = null;
+        this._activePopupArrow = null;
 
         // Markers (user location, search result)
         this._userLocation = null;
@@ -148,6 +149,9 @@ export class SFParkMap {
 
         // Intercept wheel events to handle CSS transform compensation
         this.viewport.setWheelCallback(this._onWheel.bind(this));
+
+        // Handle tap events for mobile (since preventDefault blocks synthetic click)
+        this.viewport.setTapCallback(this._onTap.bind(this));
 
         // Track interaction state for render optimization
         this.canvas.addEventListener('mousedown', this._onInteractionStart);
@@ -541,6 +545,10 @@ export class SFParkMap {
             this._activePopup.remove();
             this._activePopup = null;
         }
+        if (this._activePopupArrow) {
+            this._activePopupArrow.remove();
+            this._activePopupArrow = null;
+        }
     }
 
     /**
@@ -657,10 +665,18 @@ export class SFParkMap {
     }
 
     _onClick(e) {
+        this._handleClickOrTap(e.clientX, e.clientY);
+    }
+
+    _onTap(clientX, clientY) {
+        this._handleClickOrTap(clientX, clientY);
+    }
+
+    _handleClickOrTap(clientX, clientY) {
         const rect = this.canvas.getBoundingClientRect();
         // Visual coords for popup positioning
-        const visualX = e.clientX - rect.left;
-        const visualY = e.clientY - rect.top;
+        const visualX = clientX - rect.left;
+        const visualY = clientY - rect.top;
         // Canvas coords for world coordinate calculation (account for CSS transform)
         const canvasX = visualX * (this.viewport.width / rect.width);
         const canvasY = visualY * (this.viewport.height / rect.height);
@@ -1417,9 +1433,9 @@ export class SFParkMap {
             background: white;
             border-radius: 8px;
             box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-            padding: 8px 12px;
             max-width: 280px;
             z-index: 1000;
+            overflow: hidden;
         `;
         popup.innerHTML = content;
 
@@ -1428,8 +1444,8 @@ export class SFParkMap {
         closeBtn.innerHTML = '&times;';
         closeBtn.style.cssText = `
             position: absolute;
-            top: 4px;
-            right: 8px;
+            top: 6px;
+            right: 6px;
             background: none;
             border: none;
             font-size: 18px;
@@ -1437,6 +1453,7 @@ export class SFParkMap {
             color: #666;
             padding: 0;
             line-height: 1;
+            z-index: 1;
         `;
         closeBtn.onclick = () => this.closePopup();
         popup.appendChild(closeBtn);
@@ -1447,19 +1464,65 @@ export class SFParkMap {
         const rect = this.container.getBoundingClientRect();
         const popupRect = popup.getBoundingClientRect();
 
-        // Default position: above the click point
+        // Default position: above the click point (20px gap for arrow visibility)
+        const gap = 20;
         let left = x - popupRect.width / 2;
-        let top = y - popupRect.height - 10;
+        let top = y - popupRect.height - gap;
+        let arrowBelow = true; // Arrow points down (popup above target)
 
         // Keep within container
-        if (left < 0) left = 10;
-        if (left + popupRect.width > rect.width) left = rect.width - popupRect.width - 10;
-        if (top < 0) top = y + 10; // Show below if no room above
+        if (left < 10) left = 10;
+        if (left + popupRect.width > rect.width - 10) left = rect.width - popupRect.width - 10;
+        if (top < 10) {
+            top = y + gap; // Show below if no room above
+            arrowBelow = false; // Arrow points up (popup below target)
+        }
 
         popup.style.left = left + 'px';
         popup.style.top = top + 'px';
 
+        // Add arrow pointing to target location (outside popup to avoid overflow:hidden clipping)
+        const arrow = document.createElement('div');
+        arrow.className = 'sfpark-popup-arrow';
+        const arrowX = Math.max(12, Math.min(x - left, popupRect.width - 12));
+
+        if (arrowBelow) {
+            // Arrow at bottom of popup, pointing down
+            arrow.style.cssText = `
+                position: absolute;
+                top: ${top + popupRect.height}px;
+                left: ${left + arrowX}px;
+                transform: translateX(-50%);
+                width: 0;
+                height: 0;
+                border-left: 10px solid transparent;
+                border-right: 10px solid transparent;
+                border-top: 10px solid white;
+                filter: drop-shadow(0 2px 2px rgba(0,0,0,0.15));
+                pointer-events: none;
+                z-index: 1001;
+            `;
+        } else {
+            // Arrow at top of popup, pointing up
+            arrow.style.cssText = `
+                position: absolute;
+                top: ${top - 10}px;
+                left: ${left + arrowX}px;
+                transform: translateX(-50%);
+                width: 0;
+                height: 0;
+                border-left: 10px solid transparent;
+                border-right: 10px solid transparent;
+                border-bottom: 10px solid white;
+                filter: drop-shadow(0 -1px 1px rgba(0,0,0,0.15));
+                pointer-events: none;
+                z-index: 1001;
+            `;
+        }
+        this.popupContainer.appendChild(arrow);
+
         this._activePopup = popup;
+        this._activePopupArrow = arrow;
     }
 
     // =========================================================================

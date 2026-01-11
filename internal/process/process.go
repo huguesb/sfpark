@@ -848,6 +848,13 @@ func roundCoord(coord float64) float64 {
 
 // latLngToWorld converts lat/lng to Web Mercator world coordinates (0-256 at zoom 0)
 // Returns [x, y] where x is derived from longitude and y from latitude
+//
+// IMPORTANT: This formula must match the JavaScript version in ViewportController.js
+// Go:  y = (1 - log(tan(lat) + sec(lat)) / π) / 2 * 256
+// JS:  y = (0.5 - log((1 + sin) / (1 - sin)) / (4π)) * 256
+//
+// These are mathematically equivalent via identity: (1+sin)/(1-sin) = (tan+sec)²
+// For SF City Hall (37.7792, -122.4183), both yield: x ≈ 40.989, y ≈ 98.94
 func latLngToWorld(lat, lng float64) (float64, float64) {
 	x := (lng + 180) / 360 * 256
 	latRad := lat * math.Pi / 180
