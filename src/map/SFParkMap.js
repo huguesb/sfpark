@@ -529,12 +529,11 @@ export class SFParkMap {
     }
 
     /**
-     * Handle wheel zoom - simple and correct
+     * Handle wheel zoom
+     * x, y are in canvas coordinates (already corrected for CSS transform by ViewportController)
      */
     _onWheel(newZoom, x, y) {
-        // With correct CSS transform, the cursor always maps to the same world coord
-        // whether computed from rendered state + transform or current state directly.
-        // This is because zoom uses cursor as pivot, and pan translation cancels out.
+        // Calculate world coord under cursor from current viewport state
         const scale = Math.pow(2, this.viewport.zoom);
         const worldX = this.viewport._topLeftWorld.x + x / scale;
         const worldY = this.viewport._topLeftWorld.y + y / scale;
@@ -597,29 +596,33 @@ export class SFParkMap {
 
     _onClick(e) {
         const rect = this.canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const latlng = this.viewport.pixelToLatLng(x, y);
+        // Visual coords for popup positioning
+        const visualX = e.clientX - rect.left;
+        const visualY = e.clientY - rect.top;
+        // Canvas coords for world coordinate calculation (account for CSS transform)
+        const canvasX = visualX * (this.viewport.width / rect.width);
+        const canvasY = visualY * (this.viewport.height / rect.height);
+        const latlng = this.viewport.pixelToLatLng(canvasX, canvasY);
 
         // Hit test point layers first (on top)
-        const blueZone = this._hitTestBlueZone(latlng, x, y);
+        const blueZone = this._hitTestBlueZone(latlng, canvasX, canvasY);
         if (blueZone) {
             const color = this._blueZoneColorFn(blueZone.props);
-            this._showPopup(x, y, this._blueZonePopupFn(blueZone.props, color));
+            this._showPopup(visualX, visualY, this._blueZonePopupFn(blueZone.props, color));
             return;
         }
 
-        const meter = this._hitTestMeter(latlng, x, y);
+        const meter = this._hitTestMeter(latlng, canvasX, canvasY);
         if (meter) {
             const color = this._meterColorFn(meter.props);
-            this._showPopup(x, y, this._meterPopupFn(meter.props, color));
+            this._showPopup(visualX, visualY, this._meterPopupFn(meter.props, color));
             return;
         }
 
         // Then test streets
-        const segment = this._hitTestStreet(latlng, x, y);
+        const segment = this._hitTestStreet(latlng, canvasX, canvasY);
         if (segment) {
-            this._showPopup(x, y, this._streetPopupFn(segment.props, segment.color));
+            this._showPopup(visualX, visualY, this._streetPopupFn(segment.props, segment.color));
             return;
         }
 
@@ -627,7 +630,7 @@ export class SFParkMap {
         const zone = this._hitTestZone(latlng);
         if (zone) {
             const color = this._zoneColorFn(zone.props);
-            this._showPopup(x, y, this._zonePopupFn(zone.props, color));
+            this._showPopup(visualX, visualY, this._zonePopupFn(zone.props, color));
             return;
         }
 
@@ -637,8 +640,9 @@ export class SFParkMap {
 
     _onMouseMove(e) {
         const rect = this.canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        // Convert visual coords to canvas coords (account for CSS transform)
+        const x = (e.clientX - rect.left) * (this.viewport.width / rect.width);
+        const y = (e.clientY - rect.top) * (this.viewport.height / rect.height);
         const latlng = this.viewport.pixelToLatLng(x, y);
 
         // Check if hovering over something clickable (test in render order)

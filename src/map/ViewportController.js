@@ -266,10 +266,19 @@ export class ViewportController {
     }
 
     /**
-     * Set top-left using world coordinates (internal, with bounds clamping)
+     * Set top-left using world coordinates (internal, with optional bounds clamping)
      * @private
+     * @param {number} x
+     * @param {number} y
+     * @param {boolean} clamp - Whether to clamp to bounds (default true)
      */
-    _setTopLeftWorld(x, y) {
+    _setTopLeftWorld(x, y, clamp = true) {
+        if (!clamp) {
+            this._topLeftWorld = { x, y };
+            this._notifyChange();
+            return;
+        }
+
         const scale = this._getScale();
         const viewW = this.width / scale;
         const viewH = this.height / scale;
@@ -356,7 +365,9 @@ export class ViewportController {
         const newTopLeftY = worldY - screenY / newScale;
 
         this.zoom = newZoom;
-        this._setTopLeftWorld(newTopLeftX, newTopLeftY);
+        // Don't clamp during zoom - allows smooth zoom-out at boundaries
+        // Position will be clamped on next pan operation
+        this._setTopLeftWorld(newTopLeftX, newTopLeftY, false);
     }
 
     /**
@@ -427,8 +438,13 @@ export class ViewportController {
     _onMouseMove(e) {
         if (!this._dragging) return;
 
-        const dx = e.clientX - this._dragStart.x;
-        const dy = e.clientY - this._dragStart.y;
+        // Convert screen-space delta to canvas-space delta
+        // This accounts for any CSS transform (scale) on the canvas
+        const rect = this.canvas.getBoundingClientRect();
+        const scaleX = this.width / rect.width;
+        const scaleY = this.height / rect.height;
+        const dx = (e.clientX - this._dragStart.x) * scaleX;
+        const dy = (e.clientY - this._dragStart.y) * scaleY;
 
         // Calculate velocity for momentum
         const now = performance.now();
@@ -457,8 +473,10 @@ export class ViewportController {
         e.preventDefault();
 
         const rect = this.canvas.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
+        // Convert visual coordinates to original canvas coordinates
+        // This accounts for any CSS transform (scale) on the canvas
+        const x = (e.clientX - rect.left) * (this.width / rect.width);
+        const y = (e.clientY - rect.top) * (this.height / rect.height);
 
         // Zoom by scroll amount
         const delta = -e.deltaY * 0.002;
@@ -519,9 +537,13 @@ export class ViewportController {
 
         if (this._touches.size === 1 && e.touches.length === 1) {
             // Single touch - pan
+            // Convert screen-space delta to canvas-space delta
+            const rect = this.canvas.getBoundingClientRect();
+            const scaleX = this.width / rect.width;
+            const scaleY = this.height / rect.height;
             const touch = e.touches[0];
-            const dx = touch.clientX - this._dragStart.x;
-            const dy = touch.clientY - this._dragStart.y;
+            const dx = (touch.clientX - this._dragStart.x) * scaleX;
+            const dy = (touch.clientY - this._dragStart.y) * scaleY;
 
             // Calculate velocity
             const now = performance.now();
@@ -546,9 +568,10 @@ export class ViewportController {
                 const newZoom = this._pinchStartZoom + Math.log2(scale);
 
                 // Zoom toward center of pinch
+                // Convert visual coordinates to original canvas coordinates
                 const rect = this.canvas.getBoundingClientRect();
-                const centerX = (t1.x + t2.x) / 2 - rect.left;
-                const centerY = (t1.y + t2.y) / 2 - rect.top;
+                const centerX = ((t1.x + t2.x) / 2 - rect.left) * (this.width / rect.width);
+                const centerY = ((t1.y + t2.y) / 2 - rect.top) * (this.height / rect.height);
 
                 this.setZoom(newZoom, centerX, centerY);
             }
