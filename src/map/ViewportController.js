@@ -5,6 +5,8 @@
  * Uses Web Mercator projection (EPSG:3857) for tile compatibility.
  */
 
+import { QUANT_ORIGIN_X, QUANT_ORIGIN_Y, QUANT_SCALE } from '../dataLoader.js';
+
 // SF Bay Area bounds (expanded 10% on each side for comfortable panning)
 const SF_BOUNDS = {
     south: 37.686,
@@ -194,6 +196,58 @@ export class ViewportController {
         return {
             x: (worldX - this._topLeftWorld.x) * scale,
             y: (worldY - this._topLeftWorld.y) * scale
+        };
+    }
+
+    /**
+     * Get pre-computed transform constants for quantized coordinates.
+     * Call once per frame, then use for all quantized coord transforms.
+     *
+     * Usage:
+     *   const qt = viewport.getQuantizedTransform();
+     *   const px = qt.offsetX + qx * qt.scale;
+     *   const py = qt.offsetY + qy * qt.scale;
+     *
+     * @returns {{offsetX: number, offsetY: number, scale: number}}
+     */
+    getQuantizedTransform() {
+        const zoomScale = this._getScale();
+        return {
+            offsetX: (QUANT_ORIGIN_X - this._topLeftWorld.x) * zoomScale,
+            offsetY: (QUANT_ORIGIN_Y - this._topLeftWorld.y) * zoomScale,
+            scale: zoomScale / QUANT_SCALE
+        };
+    }
+
+    /**
+     * Get visible bounds in quantized coordinates (for R-tree queries).
+     * Quantized coords = (worldCoord - origin) * scale
+     *
+     * @returns {{minX: number, maxX: number, minY: number, maxY: number}}
+     */
+    getBoundsQuantized() {
+        const worldBounds = this.getBoundsWorld();
+        return {
+            minX: (worldBounds.minX - QUANT_ORIGIN_X) * QUANT_SCALE,
+            maxX: (worldBounds.maxX - QUANT_ORIGIN_X) * QUANT_SCALE,
+            minY: (worldBounds.minY - QUANT_ORIGIN_Y) * QUANT_SCALE,
+            maxY: (worldBounds.maxY - QUANT_ORIGIN_Y) * QUANT_SCALE
+        };
+    }
+
+    /**
+     * Convert a lat/lng point to quantized coordinates.
+     * Useful for hit-testing: convert click point to quantized space for R-tree query.
+     *
+     * @param {number} lat Latitude
+     * @param {number} lng Longitude
+     * @returns {{qx: number, qy: number}}
+     */
+    latLngToQuantized(lat, lng) {
+        const world = this._latLngToWorld(lat, lng);
+        return {
+            qx: (world.x - QUANT_ORIGIN_X) * QUANT_SCALE,
+            qy: (world.y - QUANT_ORIGIN_Y) * QUANT_SCALE
         };
     }
 

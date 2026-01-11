@@ -9,12 +9,19 @@
  * See CLAUDE.md for data format details.
  */
 
+// Quantization parameters (must match server-side process.go)
+// Exported for use in rendering transforms
+export const QUANT_ORIGIN_X = 40.0;
+export const QUANT_ORIGIN_Y = 98.0;
+export const QUANT_SCALE = 1 << 24; // 16,777,216
+
 export class DataLoader {
     constructor() {
         // Expected data format versions (must match server-side)
-        // Version 3: merged street segments with schedules array + day index
-        this.EXPECTED_DATA_VERSION = 3;
-        this.EXPECTED_BASEMAP_VERSION = 2;
+        // Version 4: int32 quantized coordinates for all data
+        this.EXPECTED_DATA_VERSION = 4;
+        // Version 3: int32 quantized coords + SF land polygon for fill-invert
+        this.EXPECTED_BASEMAP_VERSION = 3;
 
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses
@@ -66,36 +73,35 @@ export class DataLoader {
     }
 
     /**
-     * Decode base64-encoded little-endian float64 pairs to Float64Array
-     * Input: base64 string encoding [x0,y0,x1,y1,...] as float64 pairs
-     * Output: Float64Array with flat [x0,y0,x1,y1,...] layout
+     * Decode base64-encoded little-endian int32 pairs to Int32Array
+     * Input: base64 string encoding [x0,y0,x1,y1,...] as int32 pairs
+     * Output: Int32Array with flat [x,y,x,y,...] quantized coordinates
+     *
+     * Coordinates stay quantized - dequantization happens at render time
+     * using pre-computed transform constants for efficiency.
      *
      * Using a contiguous typed array instead of nested arrays reduces:
-     * - Memory overhead (no per-point array object)
+     * - Memory overhead (no per-point array object, 4 bytes vs 8 per value)
      * - GC pressure (single allocation vs thousands)
      * - Pointer chasing (better cache locality)
      *
-     * @param {string} base64 Base64-encoded coords
-     * @returns {Float64Array} Flat array of [x,y,x,y,...] coordinates
+     * @param {string} base64 Base64-encoded int32 coords
+     * @returns {Int32Array} Flat array of [qx,qy,qx,qy,...] quantized coordinates
      */
     decodeCoords(base64) {
-        // Decode base64 to binary string
         const binary = atob(base64);
-
-        // Convert to byte array
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) {
             bytes[i] = binary.charCodeAt(i);
         }
-
-        // Direct Float64Array view (little-endian, which all modern devices are)
-        return new Float64Array(bytes.buffer);
+        // Return Int32Array directly - coords stay quantized
+        return new Int32Array(bytes.buffer);
     }
 
     /**
-     * Decode base64-encoded single point to Float64Array([x, y])
+     * Decode base64-encoded single point to Int32Array([qx, qy])
      * @param {string} base64 Base64-encoded point
-     * @returns {Float64Array} [x, y] as Float64Array(2)
+     * @returns {Int32Array} [qx, qy] as Int32Array(2)
      */
     decodePoint(base64) {
         return this.decodeCoords(base64);
@@ -293,7 +299,8 @@ export class DataLoader {
 
         __PERF__ && console.time('⏱ basemap:decode');
 
-        // Decode base64 coords for all basemap features
+        // Decode int32 quantized coords for all basemap features
+        // Coords stay as Int32Array - transform happens at render time
         const decodeFeatures = (features) => {
             if (!features) return [];
             return features.map(f => ({
@@ -306,12 +313,14 @@ export class DataLoader {
             v: data.v,
             r: decodeFeatures(data.r),
             p: decodeFeatures(data.p),
-            w: decodeFeatures(data.w)
+            w: decodeFeatures(data.w),
+            // Decode land polygon for fill-invert coastline
+            land: data.land ? this.decodeCoords(data.land) : null
         };
 
         __PERF__ && console.timeEnd('⏱ basemap:decode');
         __PERF__ && console.timeEnd('⏱ basemap:total');
-        console.log(`  Basemap: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water`);
+        console.log(`  Basemap: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water, land: ${decoded.land ? 'yes' : 'no'}`);
 
         return decoded;
     }
@@ -454,7 +463,7 @@ export class DataLoader {
 
         // Decode coords, keep properties flat
         const features = rawFeatures.map(mf => ({
-            coords: this.decodeCoords(mf.c),  // Float64Array
+            coords: this.decodeCoords(mf.c),  // Int32Array (quantized)
             sc: mf.sc,   // schedules array
             n: mf.n,     // street name
             sd: mf.sd,   // side (L/R)
@@ -488,15 +497,15 @@ export class DataLoader {
             const geomType = f.g;
 
             if (geomType === 'P') {
-                // Point: decode to x, y world coords
+                // Point: decode to qx, qy quantized coords
                 const coords = this.decodePoint(f.c);
                 return { x: coords[0], y: coords[1], ...f, c: undefined, g: undefined };
             } else if (geomType === 'Y') {
-                // Polygon: decode ring coords
+                // Polygon: decode ring coords (Int32Array quantized)
                 const ring = this.decodeCoords(f.c);
                 return { rings: [ring], ...f, c: undefined, g: undefined };
             } else {
-                // LineString: decode coords
+                // LineString: decode coords (Int32Array quantized)
                 const coords = this.decodeCoords(f.c);
                 return { coords, ...f, c: undefined, g: undefined };
             }

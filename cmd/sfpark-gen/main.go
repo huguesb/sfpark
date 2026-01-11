@@ -3,16 +3,19 @@
 // This tool fetches data from DataSF and SFMTA APIs, processes it to reduce
 // size and enable faster client-side rendering, then writes a slim JSON file.
 //
-// Output: data.json / data.json.gz
+// Output: data.json / data.json.gz / data.json.br
 //   - Slim format with minimal keys for smallest payload
 //   - Day-bucketed street sweeping for fast client-side color calculation
 //   - Pre-parsed integers (dayIndex, startMin, endMin) for O(1) comparisons
+//   - Brotli compression for ~20% smaller files than gzip
 //
 // The output format is documented in docs/DATA_FORMAT.md
 //
 // Usage:
 //   sfpark-gen -output /var/www/sfpark/data
 //   sfpark-gen -output /var/www/sfpark/data -pretty
+//
+// To enable Brotli, run: go get github.com/andybalholm/brotli
 package main
 
 import (
@@ -24,6 +27,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	"github.com/sfpark-perf/internal/fetch"
 	"github.com/sfpark-perf/internal/process"
 )
@@ -120,17 +124,17 @@ func main() {
 	}
 
 	// Write slim format
-	// Version 3: merged street segments with schedules array + day index
+	// Version 4: int32 quantized coordinates (50% smaller than v3 float64)
 	slimOutput := SlimOutput{
-		Version: 3,
+		Version: 4,
 		Layers:  slimLayers,
 	}
 	slimPath := *outputBase + ".json"
-	slimSize, slimGzSize, err := writeJSONGzip(slimPath, slimOutput, *pretty)
+	slimResult, err := writeJSONCompressed(slimPath, slimOutput, *pretty)
 	if err != nil {
 		log.Fatalf("Failed to write slim format: %v", err)
 	}
-	log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB)", slimPath, slimSize, slimGzSize)
+	log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", slimPath, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
 
 	// Optionally fetch and write basemap (OSM roads, parks, water)
 	if *basemap {
@@ -145,21 +149,22 @@ func main() {
 			if err != nil {
 				log.Printf("Warning: Failed to process OSM basemap: %v", err)
 			} else {
-				// Version 2: base64-encoded binary coords instead of JSON arrays
+				// Version 3: int32 quantized coords + SF land polygon for fill-invert coastline
 				basemapOutput := process.BasemapOutput{
-					Version:     2,
-					Roads:       roads,
-					Parks:       parks,
-					Water:       water,
+					Version: 3,
+					Roads:   roads,
+					Parks:   parks,
+					Water:   water,
+					Land:    process.GetSFLandPolygon(), // Simplified SF peninsula polygon
 				}
 
 				basemapPath := *outputBase + "-basemap.json"
-				bmSize, bmGzSize, err := writeJSONGzip(basemapPath, basemapOutput, *pretty)
+				bmResult, err := writeJSONCompressed(basemapPath, basemapOutput, *pretty)
 				if err != nil {
 					log.Printf("Warning: Failed to write basemap: %v", err)
 				} else {
 					log.Printf("  Basemap: %d roads, %d parks, %d water features", len(roads), len(parks), len(water))
-					log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB)", basemapPath, bmSize, bmGzSize)
+					log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", basemapPath, bmResult.RawKB, bmResult.GzKB, bmResult.BrKB)
 				}
 			}
 		}
@@ -167,12 +172,20 @@ func main() {
 
 	elapsed := time.Since(startTime)
 	log.Printf("Success! Generated in %v", elapsed)
-	fmt.Printf("Generated: %s.gz (%.1f KB)\n", slimPath, slimGzSize)
+	fmt.Printf("Generated: %s.br (%.1f KB)\n", slimPath, slimResult.BrKB)
 }
 
-// writeJSONGzip writes JSON to file and creates a gzipped version
-// Returns (jsonSizeKB, gzipSizeKB, error)
-func writeJSONGzip(path string, data interface{}, pretty bool) (float64, float64, error) {
+// CompressionResult holds sizes for all compression formats
+type CompressionResult struct {
+	RawKB float64
+	GzKB  float64
+	BrKB  float64
+}
+
+// writeJSONCompressed writes JSON to file and creates gzip + brotli versions
+// Returns CompressionResult with sizes, or error
+func writeJSONCompressed(path string, data interface{}, pretty bool) (CompressionResult, error) {
+	var result CompressionResult
 	var jsonData []byte
 	var err error
 
@@ -182,44 +195,67 @@ func writeJSONGzip(path string, data interface{}, pretty bool) (float64, float64
 		jsonData, err = json.Marshal(data)
 	}
 	if err != nil {
-		return 0, 0, fmt.Errorf("marshal JSON: %w", err)
+		return result, fmt.Errorf("marshal JSON: %w", err)
 	}
+
+	result.RawKB = float64(len(jsonData)) / 1024
 
 	// Write uncompressed JSON
 	if err := os.WriteFile(path, jsonData, 0644); err != nil {
-		return 0, 0, fmt.Errorf("write JSON: %w", err)
+		return result, fmt.Errorf("write JSON: %w", err)
 	}
 
 	// Write gzipped version
 	gzPath := path + ".gz"
 	gzFile, err := os.Create(gzPath)
 	if err != nil {
-		return 0, 0, fmt.Errorf("create gzip file: %w", err)
+		return result, fmt.Errorf("create gzip file: %w", err)
 	}
 	defer gzFile.Close()
 
 	gzWriter, err := gzip.NewWriterLevel(gzFile, gzip.BestCompression)
 	if err != nil {
-		return 0, 0, fmt.Errorf("create gzip writer: %w", err)
+		return result, fmt.Errorf("create gzip writer: %w", err)
 	}
 
 	if _, err := gzWriter.Write(jsonData); err != nil {
 		gzWriter.Close()
-		return 0, 0, fmt.Errorf("write gzip data: %w", err)
+		return result, fmt.Errorf("write gzip data: %w", err)
 	}
 
 	if err := gzWriter.Close(); err != nil {
-		return 0, 0, fmt.Errorf("close gzip writer: %w", err)
+		return result, fmt.Errorf("close gzip writer: %w", err)
 	}
 
-	// Get gzip file size
 	gzInfo, err := os.Stat(gzPath)
 	if err != nil {
-		return 0, 0, fmt.Errorf("stat gzip file: %w", err)
+		return result, fmt.Errorf("stat gzip file: %w", err)
+	}
+	result.GzKB = float64(gzInfo.Size()) / 1024
+
+	// Write brotli version
+	brPath := path + ".br"
+	brFile, err := os.Create(brPath)
+	if err != nil {
+		return result, fmt.Errorf("create brotli file: %w", err)
+	}
+	defer brFile.Close()
+
+	brWriter := brotli.NewWriterLevel(brFile, brotli.BestCompression)
+	if _, err := brWriter.Write(jsonData); err != nil {
+		brWriter.Close()
+		return result, fmt.Errorf("write brotli data: %w", err)
 	}
 
-	jsonSizeKB := float64(len(jsonData)) / 1024
-	gzSizeKB := float64(gzInfo.Size()) / 1024
+	if err := brWriter.Close(); err != nil {
+		return result, fmt.Errorf("close brotli writer: %w", err)
+	}
 
-	return jsonSizeKB, gzSizeKB, nil
+	brInfo, err := os.Stat(brPath)
+	if err != nil {
+		return result, fmt.Errorf("stat brotli file: %w", err)
+	}
+	result.BrKB = float64(brInfo.Size()) / 1024
+
+	return result, nil
 }

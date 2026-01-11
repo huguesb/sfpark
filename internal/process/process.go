@@ -56,12 +56,12 @@ type MergedStreetSweeping struct {
 
 // SlimFeature is a flattened feature with geometry and properties as siblings
 // No "type" fields, no "properties" wrapper - just the data we need
-// Coordinates are base64-encoded little-endian float64 pairs [x,y,x,y,...]
-// Web Mercator world coords (0-256 at zoom 0)
+// Coordinates are base64-encoded little-endian int32 pairs [x,y,x,y,...]
+// Quantized from Web Mercator world coords using origin (40,98) and scale 2^24
 type SlimFeature struct {
 	// Geometry - type + binary-encoded coords
 	G string `json:"g"`           // "L" = LineString, "P" = Point, "Y" = Polygon
-	C string `json:"c"`           // base64-encoded float64 pairs (little-endian)
+	C string `json:"c"`           // base64-encoded int32 pairs (little-endian, quantized)
 
 	// Street sweeping fields
 	D  *int    `json:"d,omitempty"`  // dayIndex (0=Sun, 6=Sat, 7=Holiday)
@@ -869,22 +869,27 @@ func latLngCoordsToWorld(coords [][]float64) [][]float64 {
 	return result
 }
 
-// encodeCoords encodes a slice of [x, y] world coords as base64 little-endian float64s
-// Output is a compact binary representation: x0,y0,x1,y1,... as float64 pairs
+// encodeCoords encodes a slice of [x, y] world coords as base64 little-endian int32 pairs
+// Uses quantization with fixed origin and scale for SF area (see quantization constants)
+// Output is a compact binary representation: x0,y0,x1,y1,... as int32 pairs (8 bytes per point)
 func encodeCoords(coords [][]float64) string {
-	buf := make([]byte, len(coords)*16) // 2 float64s per coord = 16 bytes
+	buf := make([]byte, len(coords)*8) // 2 int32s per coord = 8 bytes
 	for i, c := range coords {
-		binary.LittleEndian.PutUint64(buf[i*16:], math.Float64bits(c[0]))
-		binary.LittleEndian.PutUint64(buf[i*16+8:], math.Float64bits(c[1]))
+		ix := int32((c[0] - quantOriginX) * quantScale)
+		iy := int32((c[1] - quantOriginY) * quantScale)
+		binary.LittleEndian.PutUint32(buf[i*8:], uint32(ix))
+		binary.LittleEndian.PutUint32(buf[i*8+4:], uint32(iy))
 	}
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
-// encodePoint encodes a single [x, y] point as base64
+// encodePoint encodes a single [x, y] point as base64 int32 pair
 func encodePoint(x, y float64) string {
-	buf := make([]byte, 16)
-	binary.LittleEndian.PutUint64(buf[0:], math.Float64bits(x))
-	binary.LittleEndian.PutUint64(buf[8:], math.Float64bits(y))
+	buf := make([]byte, 8)
+	ix := int32((x - quantOriginX) * quantScale)
+	iy := int32((y - quantOriginY) * quantScale)
+	binary.LittleEndian.PutUint32(buf[0:], uint32(ix))
+	binary.LittleEndian.PutUint32(buf[4:], uint32(iy))
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
@@ -920,19 +925,80 @@ func toFloat64(v interface{}) float64 {
 }
 
 // BasemapFeature is a slim feature for the basemap layer
-// Coordinates are base64-encoded little-endian float64 pairs [x,y,x,y,...]
+// Coordinates are base64-encoded little-endian int32 pairs, quantized from world coords
 type BasemapFeature struct {
-	C string `json:"c"`           // base64-encoded world coords (Web Mercator, 0-256 at zoom 0)
+	C string `json:"c"`           // base64-encoded int32 quantized coords
 	T int    `json:"t,omitempty"` // type: roads=1-6 (tier), parks/water don't need it
 	N string `json:"n,omitempty"` // name (for labels)
 }
 
 // BasemapOutput is the output format for the basemap
+// Version 3: int32 quantized coords + SF land polygon for fill-invert coastline
 type BasemapOutput struct {
 	Version int              `json:"v"`
 	Roads   []BasemapFeature `json:"r"`           // road linestrings
 	Parks   []BasemapFeature `json:"p,omitempty"` // park polygons
 	Water   []BasemapFeature `json:"w,omitempty"` // water polygons/coastlines
+	Land    string           `json:"land"`        // SF land polygon for fill-invert (int32 quantized)
+}
+
+// Quantization parameters for SF area
+// World coords for SF are roughly x: [40.3, 41.4], y: [98.4, 99.4]
+// We use an origin of (40.0, 98.0) and scale of 2^24 (~16M) to fit in int32
+// This gives sub-millimeter precision which is far more than needed
+const (
+	quantOriginX = 40.0
+	quantOriginY = 98.0
+	quantScale   = float64(1 << 24) // 16,777,216
+)
+
+// GetSFLandPolygon returns a simplified polygon of the SF peninsula
+// Used for fill-invert coastline rendering: fill canvas with water, draw land on top
+// Coordinates are simplified to ~50 points for the visible SF area
+func GetSFLandPolygon() string {
+	// Simplified SF peninsula boundary (lat, lng pairs)
+	// Traced from OSM coastline, simplified to key points
+	// Covers visible area plus small buffer
+	sfBoundary := [][]float64{
+		// Start at NW corner (Presidio area), go clockwise
+		{-122.530, 37.810}, // NW - Ocean Beach north
+		{-122.510, 37.820}, // Presidio coast
+		{-122.485, 37.830}, // Golden Gate
+		{-122.475, 37.832}, // Fort Point
+		{-122.460, 37.830}, // Crissy Field
+		{-122.440, 37.810}, // Marina
+		{-122.420, 37.808}, // Fort Mason
+		{-122.405, 37.808}, // Aquatic Park
+		{-122.395, 37.807}, // Fisherman's Wharf
+		{-122.380, 37.808}, // Pier 39
+		{-122.360, 37.810}, // Embarcadero N
+		{-122.385, 37.792}, // Ferry Building area
+		{-122.388, 37.785}, // South Beach
+		{-122.390, 37.775}, // AT&T Park area
+		{-122.385, 37.765}, // Mission Bay
+		{-122.380, 37.750}, // Potrero coast
+		{-122.375, 37.735}, // Hunters Point N
+		{-122.370, 37.720}, // Hunters Point
+		{-122.380, 37.710}, // Candlestick
+		{-122.400, 37.705}, // SE corner
+		{-122.470, 37.705}, // Southern border (Daly City area)
+		{-122.505, 37.710}, // SW area
+		{-122.510, 37.720}, // Lake Merced area
+		{-122.505, 37.735}, // Ocean Beach S
+		{-122.510, 37.760}, // Ocean Beach mid
+		{-122.515, 37.780}, // Ocean Beach N
+		{-122.520, 37.795}, // Lands End
+		{-122.530, 37.810}, // Close polygon
+	}
+
+	// Convert to world coords and encode
+	worldCoords := make([][]float64, len(sfBoundary))
+	for i, coord := range sfBoundary {
+		x, y := latLngToWorld(coord[1], coord[0]) // (lat, lng)
+		worldCoords[i] = []float64{x, y}
+	}
+
+	return encodeCoords(worldCoords)
 }
 
 // Highway type to numeric tier mapping (lower = more important = rendered thicker)
@@ -954,6 +1020,7 @@ var highwayTier = map[string]int{
 
 // ProcessOSMBasemap converts Overpass response to slim basemap format
 // Returns roads, parks, and water features separately
+// Coordinates are encoded as int32 quantized values (50% smaller than float64)
 func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []BasemapFeature, err error) {
 	if input == nil {
 		return nil, nil, nil, fmt.Errorf("nil input")
@@ -975,7 +1042,7 @@ func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []Bas
 			coords[i] = []float64{x, y}
 		}
 
-		// Encode as base64 binary
+		// Encode as int32 quantized binary (50% smaller than float64)
 		encodedCoords := encodeCoords(coords)
 
 		// Classify by tags
@@ -998,8 +1065,8 @@ func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []Bas
 			}
 			parks = append(parks, feature)
 		} else if elem.Tags["natural"] == "water" || elem.Tags["natural"] == "bay" ||
-			elem.Tags["natural"] == "coastline" || elem.Tags["waterway"] == "riverbank" {
-			// Water/coastline
+			elem.Tags["waterway"] == "riverbank" {
+			// Water bodies (skip coastlines - we use the land polygon instead)
 			water = append(water, BasemapFeature{C: encodedCoords})
 		}
 	}

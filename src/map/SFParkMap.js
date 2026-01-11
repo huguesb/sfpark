@@ -84,11 +84,12 @@ export class SFParkMap {
             bounds: SF_BOUNDS
         });
 
-        // Vector basemap data (OSM roads, parks, water)
+        // Vector basemap data (OSM roads, parks, water, land polygon)
         this._basemapRoads = null;
         this._basemapRoadTree = new RBush();
         this._basemapParks = null;
         this._basemapWater = null;
+        this._basemapLand = null; // SF land polygon for fill-invert coastline
 
         // Data layers
         this._streetData = null;
@@ -219,18 +220,18 @@ export class SFParkMap {
         const segments = [];
 
         for (const feature of data.features) {
-            // New format: coords directly on feature (already Float64Array)
+            // New format: coords directly on feature (already Int32Array quantized)
             const coords = feature.coords;
-            if (!coords || coords.length < 4) continue; // Need at least 2 points (4 floats)
+            if (!coords || coords.length < 4) continue; // Need at least 2 points (4 int32s)
 
-            // Apply L/R offset in world coords (simple perpendicular offset)
-            const worldCoords = this._offsetLineWorldCoords(coords, feature.sd);
+            // Apply L/R offset in quantized coords (simple perpendicular offset)
+            const offsetCoords = this._offsetLineQuantized(coords, feature.sd);
 
-            // Compute bounds from flat array
+            // Compute bounds from flat array (in quantized space)
             let minX = Infinity, maxX = -Infinity;
             let minY = Infinity, maxY = -Infinity;
-            for (let i = 0; i < worldCoords.length; i += 2) {
-                const x = worldCoords[i], y = worldCoords[i + 1];
+            for (let i = 0; i < offsetCoords.length; i += 2) {
+                const x = offsetCoords[i], y = offsetCoords[i + 1];
                 minX = Math.min(minX, x);
                 maxX = Math.max(maxX, x);
                 minY = Math.min(minY, y);
@@ -240,7 +241,7 @@ export class SFParkMap {
             // Props are now flat on feature (sc, n, sd, z, hr)
             segments.push({
                 minX, minY, maxX, maxY,
-                coords: worldCoords,
+                coords: offsetCoords,
                 props: feature,  // feature itself contains sc, n, sd, z, hr
                 color: null
             });
@@ -282,7 +283,7 @@ export class SFParkMap {
 
     /**
      * Load RPP zone data
-     * @param {Object} data {features: [{rings: [Float64Array], ...props}]}
+     * @param {Object} data {features: [{rings: [Int32Array], ...props}]}
      */
     setZoneData(data) {
         if (!data || !data.features) {
@@ -293,7 +294,7 @@ export class SFParkMap {
         }
 
         const zones = data.features.map(f => {
-            // Compute bounds from rings (Float64Array [x,y,x,y,...])
+            // Compute bounds from rings (Int32Array [qx,qy,qx,qy,...])
             let minX = Infinity, maxX = -Infinity;
             let minY = Infinity, maxY = -Infinity;
 
@@ -423,9 +424,9 @@ export class SFParkMap {
     }
 
     /**
-     * Set basemap data (OSM roads, parks, water)
-     * Data coords are Float64Array [x,y,x,y,...] pre-converted to world coords by the backend
-     * @param {Object} data Basemap data with r (roads), p (parks), w (water) arrays
+     * Set basemap data (OSM roads, parks, water, land polygon)
+     * Data coords are Int32Array [qx,qy,qx,qy,...] quantized coordinates
+     * @param {Object} data Basemap data with r (roads), p (parks), w (water), land arrays
      */
     setBasemapData(data) {
         if (!data) {
@@ -433,16 +434,17 @@ export class SFParkMap {
             this._basemapRoadTree.clear();
             this._basemapParks = [];
             this._basemapWater = [];
+            this._basemapLand = null;
             this._scheduleRender();
             return;
         }
 
         // Process roads (with R-tree for efficient culling)
-        // Coords are Float64Arrays in world coords from backend
+        // Coords are Int32Arrays in quantized coords from backend
         const roads = [];
         for (const road of (data.r || [])) {
             if (!road.c || road.c.length < 4) continue; // Need at least 2 points
-            const bounds = this._computeBounds(road.c);
+            const bounds = this._computeBoundsQuantized(road.c);
             roads.push({ ...bounds, coords: road.c, tier: road.t || 6, name: road.n || '' });
         }
         this._basemapRoads = roads;
@@ -452,22 +454,26 @@ export class SFParkMap {
         // Process parks (simple array, no R-tree needed for small counts)
         this._basemapParks = (data.p || [])
             .filter(p => p.c && p.c.length >= 6) // Need at least 3 points
-            .map(p => ({ ...this._computeBounds(p.c), coords: p.c }));
+            .map(p => ({ ...this._computeBoundsQuantized(p.c), coords: p.c }));
 
         // Process water (simple array)
         this._basemapWater = (data.w || [])
             .filter(w => w.c && w.c.length >= 4) // Need at least 2 points
-            .map(w => ({ ...this._computeBounds(w.c), coords: w.c }));
+            .map(w => ({ ...this._computeBoundsQuantized(w.c), coords: w.c }));
 
-        console.log(`Basemap loaded: ${roads.length} roads, ${this._basemapParks.length} parks, ${this._basemapWater.length} water`);
+        // Store land polygon for fill-invert coastline rendering
+        this._basemapLand = data.land || null;
+
+        const hasLand = this._basemapLand && this._basemapLand.length >= 6;
+        console.log(`Basemap loaded: ${roads.length} roads, ${this._basemapParks.length} parks, ${this._basemapWater.length} water, land: ${hasLand ? 'yes' : 'no'}`);
         this._scheduleRender();
     }
 
     /**
-     * Compute bounding box for world coordinates (flat Float64Array)
+     * Compute bounding box for quantized coordinates (flat Int32Array)
      * @private
      */
-    _computeBounds(coords) {
+    _computeBoundsQuantized(coords) {
         let minX = Infinity, maxX = -Infinity;
         let minY = Infinity, maxY = -Infinity;
 
@@ -757,26 +763,47 @@ export class SFParkMap {
 
     _renderBasemap(ctx) {
         const zoom = this.viewport.zoom;
-        const bounds = this.viewport.getBoundsWorld();
+        const bounds = this.viewport.getBoundsQuantized();
+        const canvasWidth = this.canvas.width;
+        const canvasHeight = this.canvas.height;
 
-        // 1. Draw water (background)
+        // Get quantized transform constants (computed once per frame)
+        const qt = this.viewport.getQuantizedTransform();
+
+        // 1. Fill-invert coastline: fill entire canvas with water, then draw land on top
+        // This gives us a clean sea/land distinction without complex coastline assembly
+        ctx.fillStyle = WATER_FILL;
+        ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+        // 2. Draw land polygon (SF peninsula) on top of water background
+        if (this._basemapLand && this._basemapLand.length >= 6) {
+            const landCoords = this._basemapLand; // Int32Array [qx,qy,qx,qy,...]
+            ctx.fillStyle = '#f5f5f5'; // Light gray for land
+            ctx.beginPath();
+            ctx.moveTo(qt.offsetX + landCoords[0] * qt.scale, qt.offsetY + landCoords[1] * qt.scale);
+            for (let i = 2; i < landCoords.length; i += 2) {
+                ctx.lineTo(qt.offsetX + landCoords[i] * qt.scale, qt.offsetY + landCoords[i + 1] * qt.scale);
+            }
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // 3. Draw water bodies (lakes, bays, etc.) on top of land
         if (this._basemapWater && this._basemapWater.length > 0) {
             ctx.fillStyle = WATER_FILL;
             ctx.strokeStyle = WATER_STROKE;
             ctx.lineWidth = 1;
 
             for (const water of this._basemapWater) {
-                // Skip if outside bounds
+                // Skip if outside bounds (bounds are in quantized space)
                 if (water.maxX < bounds.minX || water.minX > bounds.maxX ||
                     water.maxY < bounds.minY || water.minY > bounds.maxY) continue;
 
-                const coords = water.coords; // Float64Array [x,y,x,y,...]
+                const coords = water.coords; // Int32Array [qx,qy,qx,qy,...]
                 ctx.beginPath();
-                const first = this.viewport.worldToPixel(coords[0], coords[1]);
-                ctx.moveTo(first.x, first.y);
+                ctx.moveTo(qt.offsetX + coords[0] * qt.scale, qt.offsetY + coords[1] * qt.scale);
                 for (let i = 2; i < coords.length; i += 2) {
-                    const pt = this.viewport.worldToPixel(coords[i], coords[i + 1]);
-                    ctx.lineTo(pt.x, pt.y);
+                    ctx.lineTo(qt.offsetX + coords[i] * qt.scale, qt.offsetY + coords[i + 1] * qt.scale);
                 }
                 ctx.closePath();
                 ctx.fill();
@@ -784,7 +811,7 @@ export class SFParkMap {
             }
         }
 
-        // 2. Draw parks
+        // 4. Draw parks
         if (this._basemapParks && this._basemapParks.length > 0) {
             ctx.fillStyle = PARK_FILL;
             ctx.strokeStyle = PARK_STROKE;
@@ -794,13 +821,11 @@ export class SFParkMap {
                 if (park.maxX < bounds.minX || park.minX > bounds.maxX ||
                     park.maxY < bounds.minY || park.minY > bounds.maxY) continue;
 
-                const coords = park.coords; // Float64Array [x,y,x,y,...]
+                const coords = park.coords; // Int32Array [qx,qy,qx,qy,...]
                 ctx.beginPath();
-                const first = this.viewport.worldToPixel(coords[0], coords[1]);
-                ctx.moveTo(first.x, first.y);
+                ctx.moveTo(qt.offsetX + coords[0] * qt.scale, qt.offsetY + coords[1] * qt.scale);
                 for (let i = 2; i < coords.length; i += 2) {
-                    const pt = this.viewport.worldToPixel(coords[i], coords[i + 1]);
-                    ctx.lineTo(pt.x, pt.y);
+                    ctx.lineTo(qt.offsetX + coords[i] * qt.scale, qt.offsetY + coords[i + 1] * qt.scale);
                 }
                 ctx.closePath();
                 ctx.fill();
@@ -808,7 +833,7 @@ export class SFParkMap {
             }
         }
 
-        // 3. Draw roads (on top)
+        // 5. Draw roads (on top)
         if (!this._basemapRoads || this._basemapRoads.length === 0) return;
 
         const visible = this._basemapRoadTree.search(bounds);
@@ -841,13 +866,11 @@ export class SFParkMap {
             ctx.beginPath();
 
             for (const road of roads) {
-                const coords = road.coords; // Float64Array [x,y,x,y,...]
-                const first = this.viewport.worldToPixel(coords[0], coords[1]);
-                ctx.moveTo(first.x, first.y);
+                const coords = road.coords; // Int32Array [qx,qy,qx,qy,...]
+                ctx.moveTo(qt.offsetX + coords[0] * qt.scale, qt.offsetY + coords[1] * qt.scale);
 
                 for (let i = 2; i < coords.length; i += 2) {
-                    const pt = this.viewport.worldToPixel(coords[i], coords[i + 1]);
-                    ctx.lineTo(pt.x, pt.y);
+                    ctx.lineTo(qt.offsetX + coords[i] * qt.scale, qt.offsetY + coords[i + 1] * qt.scale);
                 }
             }
 
@@ -904,9 +927,12 @@ export class SFParkMap {
     _renderZones(ctx) {
         if (!this._zoneData || this._zoneData.length === 0) return;
 
-        // Query visible zones using world coords
-        const bounds = this.viewport.getBoundsWorld();
+        // Query visible zones using quantized coords
+        const bounds = this.viewport.getBoundsQuantized();
         const visible = this._zoneTree.search(bounds);
+
+        // Get quantized transform (computed once)
+        const qt = this.viewport.getQuantizedTransform();
 
         for (const zone of visible) {
             const color = this._zoneColorFn(zone.props);
@@ -918,16 +944,17 @@ export class SFParkMap {
 
             for (const polygon of zone.rings) {
                 for (const ring of polygon) {
-                    // ring is Float64Array [x,y,x,y,...]
+                    // ring is Int32Array [qx,qy,qx,qy,...]
                     ctx.beginPath();
 
                     for (let i = 0; i < ring.length; i += 2) {
-                        const pt = this.viewport.worldToPixel(ring[i], ring[i + 1]);
+                        const px = qt.offsetX + ring[i] * qt.scale;
+                        const py = qt.offsetY + ring[i + 1] * qt.scale;
 
                         if (i === 0) {
-                            ctx.moveTo(pt.x, pt.y);
+                            ctx.moveTo(px, py);
                         } else {
-                            ctx.lineTo(pt.x, pt.y);
+                            ctx.lineTo(px, py);
                         }
                     }
 
@@ -944,11 +971,14 @@ export class SFParkMap {
 
         const zoom = this.viewport.zoom;
 
-        // Query visible segments using world coords
-        const bounds = this.viewport.getBoundsWorld();
+        // Query visible segments using quantized coords
+        const bounds = this.viewport.getBoundsQuantized();
         const visible = this._streetTree.search(bounds);
 
         if (visible.length === 0) return;
+
+        // Get quantized transform (computed once for this frame)
+        const qt = this.viewport.getQuantizedTransform();
 
         // Zoom-dependent line width
         const lineWidth = ZOOM_WEIGHTS[getZoomBucket(zoom)];
@@ -972,42 +1002,40 @@ export class SFParkMap {
 
         // PASS 1: Draw green/gray underneath
         if (byColor.has(GREEN_COLOR)) {
-            this._drawStreetBatch(ctx, byColor.get(GREEN_COLOR), GREEN_COLOR);
+            this._drawStreetBatch(ctx, byColor.get(GREEN_COLOR), GREEN_COLOR, qt);
             byColor.delete(GREEN_COLOR);
         }
         if (byColor.has(GRAY_COLOR)) {
-            this._drawStreetBatch(ctx, byColor.get(GRAY_COLOR), GRAY_COLOR);
+            this._drawStreetBatch(ctx, byColor.get(GRAY_COLOR), GRAY_COLOR, qt);
             byColor.delete(GRAY_COLOR);
         }
 
         // PASS 2: Draw warning colors on top
         for (const color of WARNING_COLORS) {
             if (byColor.has(color)) {
-                this._drawStreetBatch(ctx, byColor.get(color), color);
+                this._drawStreetBatch(ctx, byColor.get(color), color, qt);
                 byColor.delete(color);
             }
         }
 
         // PASS 3: Any remaining colors
         for (const [color, segments] of byColor) {
-            this._drawStreetBatch(ctx, segments, color);
+            this._drawStreetBatch(ctx, segments, color, qt);
         }
 
         ctx.globalAlpha = 1;
     }
 
-    _drawStreetBatch(ctx, segments, color) {
+    _drawStreetBatch(ctx, segments, color, qt) {
         ctx.strokeStyle = color;
         ctx.beginPath();
 
         for (const seg of segments) {
-            const coords = seg.coords; // Float64Array [x,y,x,y,...]
-            const first = this.viewport.worldToPixel(coords[0], coords[1]);
-            ctx.moveTo(first.x, first.y);
+            const coords = seg.coords; // Int32Array [qx,qy,qx,qy,...]
+            ctx.moveTo(qt.offsetX + coords[0] * qt.scale, qt.offsetY + coords[1] * qt.scale);
 
             for (let i = 2; i < coords.length; i += 2) {
-                const pt = this.viewport.worldToPixel(coords[i], coords[i + 1]);
-                ctx.lineTo(pt.x, pt.y);
+                ctx.lineTo(qt.offsetX + coords[i] * qt.scale, qt.offsetY + coords[i + 1] * qt.scale);
             }
         }
 
@@ -1017,10 +1045,13 @@ export class SFParkMap {
     _renderMeters(ctx) {
         if (!this._meterData || this._meterData.length === 0) return;
 
-        const bounds = this.viewport.getBoundsWorld();
+        const bounds = this.viewport.getBoundsQuantized();
         const visible = this._meterTree.search(bounds);
 
         if (visible.length === 0) return;
+
+        // Get quantized transform
+        const qt = this.viewport.getQuantizedTransform();
 
         const zoom = this.viewport.zoom;
         // At low zoom, draw smaller circles to avoid clutter
@@ -1030,10 +1061,12 @@ export class SFParkMap {
             const color = this._meterColorFn(point.props);
             if (!color) continue;  // Skip filtered points
 
-            const pt = this.viewport.worldToPixel(point.x, point.y);
+            // point.x and point.y are quantized coords
+            const px = qt.offsetX + point.x * qt.scale;
+            const py = qt.offsetY + point.y * qt.scale;
 
             ctx.beginPath();
-            ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+            ctx.arc(px, py, radius, 0, Math.PI * 2);
             ctx.fillStyle = color;
             ctx.fill();
             ctx.strokeStyle = 'white';
@@ -1045,10 +1078,13 @@ export class SFParkMap {
     _renderBlueZones(ctx) {
         if (!this._blueZoneData || this._blueZoneData.length === 0) return;
 
-        const bounds = this.viewport.getBoundsWorld();
+        const bounds = this.viewport.getBoundsQuantized();
         const visible = this._blueZoneTree.search(bounds);
 
         if (visible.length === 0) return;
+
+        // Get quantized transform
+        const qt = this.viewport.getQuantizedTransform();
 
         const zoom = this.viewport.zoom;
         const radius = zoom >= 16 ? 8 : zoom >= 14 ? 6 : 4;
@@ -1057,15 +1093,17 @@ export class SFParkMap {
             const color = this._blueZoneColorFn(point.props);
             if (!color) continue;
 
-            const pt = this.viewport.worldToPixel(point.x, point.y);
+            // point.x and point.y are quantized coords
+            const px = qt.offsetX + point.x * qt.scale;
+            const py = qt.offsetY + point.y * qt.scale;
 
             // Blue zones get a distinctive square marker
             const size = radius * 1.5;
             ctx.fillStyle = color;
-            ctx.fillRect(pt.x - size/2, pt.y - size/2, size, size);
+            ctx.fillRect(px - size/2, py - size/2, size, size);
             ctx.strokeStyle = 'white';
             ctx.lineWidth = 2;
-            ctx.strokeRect(pt.x - size/2, pt.y - size/2, size, size);
+            ctx.strokeRect(px - size/2, py - size/2, size, size);
         }
     }
 
@@ -1074,19 +1112,19 @@ export class SFParkMap {
     // =========================================================================
 
     _hitTestStreet(latlng, px, py, tolerance = 15) {
-        // Convert click point to world coords for R-tree query
-        const world = this.viewport._latLngToWorld(latlng.lat, latlng.lng);
+        // Convert click point to quantized coords for R-tree query
+        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
 
-        // Convert pixel tolerance to world coords tolerance
-        const scale = Math.pow(2, this.viewport.zoom);
-        const toleranceWorld = tolerance / scale;
+        // Convert pixel tolerance to quantized tolerance
+        const qt = this.viewport.getQuantizedTransform();
+        const toleranceQ = tolerance / qt.scale;
 
-        // Query nearby segments using world coords
+        // Query nearby segments using quantized coords
         const nearby = this._streetTree.search({
-            minX: world.x - toleranceWorld,
-            minY: world.y - toleranceWorld,
-            maxX: world.x + toleranceWorld,
-            maxY: world.y + toleranceWorld
+            minX: q.qx - toleranceQ,
+            minY: q.qy - toleranceQ,
+            maxX: q.qx + toleranceQ,
+            maxY: q.qy + toleranceQ
         });
 
         if (nearby.length === 0) return null;
@@ -1097,7 +1135,7 @@ export class SFParkMap {
 
         for (const seg of nearby) {
             if (!seg.color) continue;  // Skip filtered-out segments
-            const dist = this._pointToPolylineDist(px, py, seg.coords);
+            const dist = this._pointToPolylineDist(px, py, seg.coords, qt);
             if (dist < closestDist) {
                 closestDist = dist;
                 closest = seg;
@@ -1108,25 +1146,25 @@ export class SFParkMap {
     }
 
     _hitTestZone(latlng) {
-        // Convert to world coords for R-tree query
-        const world = this.viewport._latLngToWorld(latlng.lat, latlng.lng);
+        // Convert to quantized coords for R-tree query
+        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
 
-        // Query zones at point using world coords
+        // Query zones at point using quantized coords
         const nearby = this._zoneTree.search({
-            minX: world.x,
-            minY: world.y,
-            maxX: world.x,
-            maxY: world.y
+            minX: q.qx,
+            minY: q.qy,
+            maxX: q.qx,
+            maxY: q.qy
         });
 
-        // Check point-in-polygon for each candidate (rings are in world coords)
+        // Check point-in-polygon for each candidate (rings are in quantized coords)
         for (const zone of nearby) {
             // Skip filtered-out zones
             const color = this._zoneColorFn(zone.props);
             if (!color) continue;
 
             for (const polygon of zone.rings) {
-                if (this._pointInPolygon(world.x, world.y, polygon[0])) {
+                if (this._pointInPolygon(q.qx, q.qy, polygon[0])) {
                     return zone;
                 }
             }
@@ -1138,15 +1176,15 @@ export class SFParkMap {
     _hitTestMeter(latlng, px, py, tolerance = 20) {
         if (!this._meterData || this._meterData.length === 0) return null;
 
-        const world = this.viewport._latLngToWorld(latlng.lat, latlng.lng);
-        const scale = Math.pow(2, this.viewport.zoom);
-        const toleranceWorld = tolerance / scale;
+        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
+        const qt = this.viewport.getQuantizedTransform();
+        const toleranceQ = tolerance / qt.scale;
 
         const nearby = this._meterTree.search({
-            minX: world.x - toleranceWorld,
-            minY: world.y - toleranceWorld,
-            maxX: world.x + toleranceWorld,
-            maxY: world.y + toleranceWorld
+            minX: q.qx - toleranceQ,
+            minY: q.qy - toleranceQ,
+            maxX: q.qx + toleranceQ,
+            maxY: q.qy + toleranceQ
         });
 
         if (nearby.length === 0) return null;
@@ -1159,8 +1197,10 @@ export class SFParkMap {
             const color = this._meterColorFn(point.props);
             if (!color) continue;  // Skip filtered points
 
-            const pt = this.viewport.worldToPixel(point.x, point.y);
-            const dist = Math.sqrt((px - pt.x) ** 2 + (py - pt.y) ** 2);
+            // point.x/y are quantized coords
+            const ptX = qt.offsetX + point.x * qt.scale;
+            const ptY = qt.offsetY + point.y * qt.scale;
+            const dist = Math.sqrt((px - ptX) ** 2 + (py - ptY) ** 2);
             if (dist < closestDist) {
                 closestDist = dist;
                 closest = point;
@@ -1173,15 +1213,15 @@ export class SFParkMap {
     _hitTestBlueZone(latlng, px, py, tolerance = 20) {
         if (!this._blueZoneData || this._blueZoneData.length === 0) return null;
 
-        const world = this.viewport._latLngToWorld(latlng.lat, latlng.lng);
-        const scale = Math.pow(2, this.viewport.zoom);
-        const toleranceWorld = tolerance / scale;
+        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
+        const qt = this.viewport.getQuantizedTransform();
+        const toleranceQ = tolerance / qt.scale;
 
         const nearby = this._blueZoneTree.search({
-            minX: world.x - toleranceWorld,
-            minY: world.y - toleranceWorld,
-            maxX: world.x + toleranceWorld,
-            maxY: world.y + toleranceWorld
+            minX: q.qx - toleranceQ,
+            minY: q.qy - toleranceQ,
+            maxX: q.qx + toleranceQ,
+            maxY: q.qy + toleranceQ
         });
 
         if (nearby.length === 0) return null;
@@ -1193,8 +1233,10 @@ export class SFParkMap {
             const color = this._blueZoneColorFn(point.props);
             if (!color) continue;
 
-            const pt = this.viewport.worldToPixel(point.x, point.y);
-            const dist = Math.sqrt((px - pt.x) ** 2 + (py - pt.y) ** 2);
+            // Convert quantized coords to pixels using transform
+            const ptX = qt.offsetX + point.x * qt.scale;
+            const ptY = qt.offsetY + point.y * qt.scale;
+            const dist = Math.sqrt((px - ptX) ** 2 + (py - ptY) ** 2);
             if (dist < closestDist) {
                 closestDist = dist;
                 closest = point;
@@ -1204,15 +1246,18 @@ export class SFParkMap {
         return closestDist <= tolerance ? closest : null;
     }
 
-    _pointToPolylineDist(px, py, coords) {
+    _pointToPolylineDist(px, py, coords, qt) {
         let minDist = Infinity;
 
-        // coords is Float64Array [x,y,x,y,...]
+        // coords is Int32Array [qx,qy,qx,qy,...] in quantized space
         const numPoints = coords.length / 2;
         for (let i = 0; i < numPoints - 1; i++) {
-            const a = this.viewport.worldToPixel(coords[i * 2], coords[i * 2 + 1]);
-            const b = this.viewport.worldToPixel(coords[(i + 1) * 2], coords[(i + 1) * 2 + 1]);
-            const dist = this._pointToSegmentDist(px, py, a.x, a.y, b.x, b.y);
+            // Convert quantized coords to pixels using transform
+            const ax = qt.offsetX + coords[i * 2] * qt.scale;
+            const ay = qt.offsetY + coords[i * 2 + 1] * qt.scale;
+            const bx = qt.offsetX + coords[(i + 1) * 2] * qt.scale;
+            const by = qt.offsetY + coords[(i + 1) * 2 + 1] * qt.scale;
+            const dist = this._pointToSegmentDist(px, py, ax, ay, bx, by);
             minDist = Math.min(minDist, dist);
         }
 
@@ -1327,22 +1372,22 @@ export class SFParkMap {
     }
 
     /**
-     * Offset line in world coords for L/R side display
+     * Offset line in quantized coords for L/R side display
      * Uses simple perpendicular offset (accurate enough for small distances)
-     * @param {Float64Array} coords Flat [x,y,x,y,...] coordinates
+     * @param {Int32Array} coords Flat [qx,qy,qx,qy,...] quantized coordinates
      * @param {string} side 'L' or 'R'
-     * @returns {Float64Array} Offset coordinates
+     * @returns {Int32Array} Offset coordinates
      */
-    _offsetLineWorldCoords(coords, side) {
+    _offsetLineQuantized(coords, side) {
         if (!side || (side !== 'L' && side !== 'R')) {
             return coords;
         }
 
-        // Offset in world units (~3 meters at SF latitude)
-        // At zoom 14, 1 world unit ≈ 10km, so 3m ≈ 0.0003
-        const offset = 0.00003 * (side === 'R' ? 1 : -1);
+        // Offset in quantized units (~3 meters at SF latitude)
+        // 0.00003 world units * 2^24 scale ≈ 503 quantized units
+        const offset = 503 * (side === 'R' ? 1 : -1);
         const numPoints = coords.length / 2;
-        const result = new Float64Array(coords.length);
+        const result = new Int32Array(coords.length);
 
         for (let i = 0; i < numPoints; i++) {
             const x = coords[i * 2];
@@ -1366,8 +1411,8 @@ export class SFParkMap {
             const px = -dy / len;
             const py = dx / len;
 
-            result[i * 2] = x + px * offset;
-            result[i * 2 + 1] = y + py * offset;
+            result[i * 2] = Math.round(x + px * offset);
+            result[i * 2 + 1] = Math.round(y + py * offset);
         }
 
         return result;

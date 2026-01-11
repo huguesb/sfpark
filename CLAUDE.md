@@ -13,13 +13,16 @@
 ## Architecture
 - **Backend**: Scheduled data refresh, served statically via nginx. Runs on node "buro"
 - **Frontend**: Static HTML/CSS/JS, served statically via nginx. Runs on a VPS
-- Data generation: `go build ./cmd/sfpark-gen && ./sfpark-gen` produces `data.json.gz`
+- Data generation: `go build ./cmd/sfpark-gen && ./sfpark-gen` produces `data.json.gz` and `data.json.br`
+- Brotli compression: ~20% smaller than gzip, supported by 96% of browsers
 
 ## Tech Stack
 - Custom map implementation (no Leaflet) - see `src/map/SFParkMap.js`
 - Go backend for data processing - see `internal/process/`
 - Data format version 3: merged street segments with schedules array
-- Float64Array + base64 encoding for coordinates
+- Basemap format version 3: int32 quantized coords + SF land polygon
+- Float64Array + base64 encoding for main data coordinates
+- Int32 quantized coords for basemap (50% smaller)
 
 ## Data Format Versioning
 - Any change to the data format must be mirrored between frontend and backend
@@ -31,6 +34,8 @@
 - User will deploy and test themselves
 
 ## Binary Coordinate Encoding
+
+### Main Data (float64)
 Coordinates are stored as base64-encoded little-endian float64 pairs for compact transfer and efficient memory use.
 
 **Encoding (Go)**: `process.go:encodeCoords()`
@@ -42,6 +47,35 @@ Coordinates are stored as base64-encoded little-endian float64 pairs for compact
 - Input: base64 string
 - Output: `Float64Array` with flat `[x, y, x, y, ...]` layout
 - Benefits: Single allocation, no GC pressure from per-point arrays, better cache locality
+
+### Basemap Data (int32 quantized)
+Basemap coordinates use int32 quantization for 50% size reduction with sub-millimeter precision.
+
+**Quantization parameters** (must match in Go and JS):
+```
+Origin: (40.0, 98.0) in world coords
+Scale: 2^24 = 16,777,216
+```
+
+**Encoding (Go)**: `process.go:encodeInt32Coords()`
+- Converts world coords to int32: `ix = int32((x - 40.0) * 2^24)`
+- Output: base64 string of packed int32 pairs (8 bytes per point vs 16 for float64)
+
+**Decoding (JS)**: `dataLoader.js:decodeInt32Coords()`
+- Input: base64 string
+- Output: `Float64Array` with dequantized world coordinates
+- Dequantization: `x = 40.0 + ix / 2^24`
+
+**Precision**: The scale factor of 2^24 gives ~0.015mm precision at world coord scale, far exceeding map display needs.
+
+## Basemap Fill-Invert Coastline
+The basemap uses a "fill-invert" approach for clean sea/land distinction:
+1. Fill entire canvas with water color (light blue)
+2. Draw SF land polygon on top (light gray)
+3. Draw water bodies (lakes, bays) on top of land
+4. Draw parks, then roads
+
+This avoids the complexity of assembling OSM coastline ways into polygons.
 
 ## Day Index Mapping
 Days are stored as integers 0-7 for compact storage and fast lookup:
