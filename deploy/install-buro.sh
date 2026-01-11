@@ -20,7 +20,7 @@ cp \
 chmod +x "$APP_DIR"/sfpark-gen "$APP_DIR"/refresh-data.sh
 
 # Create data directory marker (actual dir is outside sandbox)
-mkdir -p "$APP_DIR"/generated
+mkdir -p "$APP_DIR"/generated "$APP_DIR/.systemd"
 
 cat > "$APP_DIR/.systemd/sfpark-gen.service" <<EOF
 [Unit]
