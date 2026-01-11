@@ -27,6 +27,10 @@ cat > $APP_DIR/nginx.conf <<EOF
 # SF Park nginx config
 # Included by vhost via: include /opt/apps/*/*/nginx.conf;
 
+location = /sfpark {
+    return 301 /sfpark/;
+}
+
 location = /sfpark/data.json {
     alias $APP_DIR/generated/data.json;
     gzip_static on;
