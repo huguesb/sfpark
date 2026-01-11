@@ -1,16 +1,24 @@
 /**
  * Main entry point for the SF Park application
  * Initializes the map, geolocation, data loading, and UI components
+ *
+ * WebGL rendering backend:
+ * - Add ?webgl=1 to URL to enable experimental WebGL rendering
+ * - Falls back to Canvas 2D if WebGL is not supported
  */
 
 // Performance timing: enable via __PERF__=true in index.html
 
 import { SFParkMap } from './map/SFParkMap.js';
+import { SFParkMapWebGL } from './map/SFParkMapWebGL.js';
 import { CustomGeolocationController } from './map/CustomGeolocationController.js';
 import { CustomLayerManager } from './map/CustomLayerManager.js';
 import { DataLoader } from './dataLoader.js';
 import { UIController } from './ui.js';
 import { SmartViewController } from './smartView.js';
+
+// Check URL parameter for WebGL mode
+const useWebGL = new URLSearchParams(window.location.search).get('webgl') === '1';
 
 // Application state
 const app = {
@@ -30,13 +38,30 @@ async function init() {
         __PERF__ && console.time('⏱ app:total');
         __PERF__ && console.time('⏱ app:init');
 
-        // Initialize map
+        // Initialize map (use WebGL if ?webgl=1 in URL)
         __PERF__ && console.time('⏱ map:init');
         const container = document.getElementById('map');
-        app.map = new SFParkMap(container, {
-            center: { lat: 37.7749, lng: -122.4194 },
-            zoom: 13
-        });
+        const MapClass = useWebGL ? SFParkMapWebGL : SFParkMap;
+
+        try {
+            app.map = new MapClass(container, {
+                center: { lat: 37.7749, lng: -122.4194 },
+                zoom: 13
+            });
+            console.log(`Map initialized with ${useWebGL ? 'WebGL' : 'Canvas 2D'} renderer`);
+        } catch (e) {
+            // Fall back to Canvas 2D if WebGL fails
+            if (useWebGL) {
+                console.warn('WebGL initialization failed, falling back to Canvas 2D:', e.message);
+                app.map = new SFParkMap(container, {
+                    center: { lat: 37.7749, lng: -122.4194 },
+                    zoom: 13
+                });
+                console.log('Map initialized with Canvas 2D renderer (fallback)');
+            } else {
+                throw e;
+            }
+        }
         __PERF__ && console.timeEnd('⏱ map:init');
 
         // Initialize data loader
