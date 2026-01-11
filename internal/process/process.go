@@ -972,6 +972,19 @@ func GetSFLandPolygon() string {
 		{-122.395, 37.807}, // Fisherman's Wharf
 		{-122.380, 37.808}, // Pier 39
 		{-122.360, 37.810}, // Embarcadero N
+		// Treasure Island / Yerba Buena Island (bump out east)
+		{-122.355, 37.805}, // Bay Bridge approach
+		{-122.365, 37.802}, // YBI west
+		{-122.355, 37.800}, // YBI south
+		{-122.348, 37.805}, // YBI east
+		{-122.355, 37.812}, // Between YBI and TI
+		{-122.375, 37.818}, // TI west
+		{-122.372, 37.827}, // TI north
+		{-122.358, 37.825}, // TI NE
+		{-122.350, 37.818}, // TI east
+		{-122.355, 37.810}, // TI SE, back towards SF
+		// Back to SF waterfront
+		{-122.375, 37.798}, // Bay Bridge SF side
 		{-122.385, 37.792}, // Ferry Building area
 		{-122.388, 37.785}, // South Beach
 		{-122.390, 37.775}, // AT&T Park area
@@ -1018,9 +1031,31 @@ var highwayTier = map[string]int{
 	"living_street":  6,
 }
 
+// SF bounding box for filtering (excludes Marin, East Bay, etc.)
+// Roads entirely outside this box are filtered out
+const (
+	sfMinLat = 37.705 // South of SF (Daly City border)
+	sfMaxLat = 37.835 // Just north of Golden Gate Bridge
+	sfMinLng = -122.52 // West of Ocean Beach
+	sfMaxLng = -122.34 // East of Treasure Island
+)
+
+// isInSFBounds checks if a geometry has at least one point within SF bounds
+// This keeps roads that touch SF but filters out roads entirely in Marin/East Bay
+func isInSFBounds(geometry []fetch.OSMNode) bool {
+	for _, node := range geometry {
+		if node.Lat >= sfMinLat && node.Lat <= sfMaxLat &&
+			node.Lon >= sfMinLng && node.Lon <= sfMaxLng {
+			return true
+		}
+	}
+	return false
+}
+
 // ProcessOSMBasemap converts Overpass response to slim basemap format
 // Returns roads, parks, and water features separately
 // Coordinates are encoded as int32 quantized values (50% smaller than float64)
+// Roads outside SF bounds (e.g., Marin, East Bay) are filtered out
 func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []BasemapFeature, err error) {
 	if input == nil {
 		return nil, nil, nil, fmt.Errorf("nil input")
@@ -1047,6 +1082,10 @@ func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []Bas
 
 		// Classify by tags
 		if highway := elem.Tags["highway"]; highway != "" {
+			// Filter out roads entirely outside SF bounds (e.g., Marin headlands)
+			if !isInSFBounds(elem.Geometry) {
+				continue
+			}
 			// Road
 			tier, ok := highwayTier[highway]
 			if !ok {

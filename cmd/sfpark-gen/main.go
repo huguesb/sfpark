@@ -25,11 +25,20 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/andybalholm/brotli"
 	"github.com/sfpark-perf/internal/fetch"
 	"github.com/sfpark-perf/internal/process"
+)
+
+// Version constants - bump when data format changes
+const (
+	// DataVersion: v4 = int32 quantized coordinates
+	DataVersion = 4
+	// BasemapVersion: v4 = TI/YBI in land polygon, filtered Marin roads
+	BasemapVersion = 4
 )
 
 // SlimOutput is the top-level structure for the slim format.
@@ -44,7 +53,24 @@ func main() {
 	pretty := flag.Bool("pretty", false, "Pretty-print JSON output")
 	timeout := flag.Duration("timeout", 60*time.Second, "HTTP request timeout")
 	basemap := flag.Bool("basemap", false, "Also fetch OSM basemap data (slower, update monthly)")
+	basemapOnly := flag.Bool("basemap-only", false, "Only fetch basemap, skip main data (use with -basemap)")
+	showVersion := flag.Bool("version", false, "Print version info as JSON and exit")
 	flag.Parse()
+
+	// Handle -version flag
+	if *showVersion {
+		versionInfo := map[string]int{
+			"data":    DataVersion,
+			"basemap": BasemapVersion,
+		}
+		json.NewEncoder(os.Stdout).Encode(versionInfo)
+		return
+	}
+
+	// -basemap-only implies -basemap
+	if *basemapOnly {
+		*basemap = true
+	}
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	log.Println("sfpark-gen: Starting data generation...")
@@ -54,14 +80,57 @@ func main() {
 	// Create fetcher with timeout
 	fetcher := fetch.NewFetcher(*timeout)
 
-	// Fetch all data sources in parallel
+	// Determine what to generate
+	generateData := !*basemapOnly
+	generateBasemap := *basemap
+
+	// Use WaitGroup and error channel for parallel generation
+	var wg sync.WaitGroup
+	errChan := make(chan error, 2)
+
+	// Generate main data in a goroutine (unless -basemap-only)
+	if generateData {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := generateMainData(fetcher, *outputBase, *pretty); err != nil {
+				errChan <- fmt.Errorf("main data: %w", err)
+			}
+		}()
+	}
+
+	// Generate basemap in a goroutine (if requested)
+	if generateBasemap {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := generateBasemapData(fetcher, *outputBase, *pretty); err != nil {
+				errChan <- fmt.Errorf("basemap: %w", err)
+			}
+		}()
+	}
+
+	// Wait for all goroutines to complete
+	wg.Wait()
+	close(errChan)
+
+	// Check for errors
+	for err := range errChan {
+		log.Fatalf("Failed to generate: %v", err)
+	}
+
+	elapsed := time.Since(startTime)
+	log.Printf("Success! Generated in %v", elapsed)
+}
+
+// generateMainData fetches and processes the main data file (street sweeping, meters, zones)
+func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool) error {
 	log.Println("Fetching data from APIs...")
 	results, err := fetcher.FetchAll()
 	if err != nil {
-		log.Fatalf("Failed to fetch data: %v", err)
+		return fmt.Errorf("fetch data: %w", err)
 	}
 
-	// Process to slim format
 	log.Println("Processing data (slim format)...")
 	slimLayers := make(map[string]interface{})
 
@@ -78,8 +147,6 @@ func main() {
 	}
 
 	// Process street sweeping (merged format with schedules array + day index)
-	// Segments with identical coordinates are merged into single features
-	// Pass RPP zones to tag segments with zone info
 	if results.StreetSweeping != nil {
 		merged, err := process.ProcessStreetSweepingMerged(results.StreetSweeping, rppZones)
 		if err != nil {
@@ -124,55 +191,52 @@ func main() {
 	}
 
 	// Write slim format
-	// Version 4: int32 quantized coordinates (50% smaller than v3 float64)
 	slimOutput := SlimOutput{
-		Version: 4,
+		Version: DataVersion,
 		Layers:  slimLayers,
 	}
-	slimPath := *outputBase + ".json"
-	slimResult, err := writeJSONCompressed(slimPath, slimOutput, *pretty)
+	slimPath := outputBase + ".json"
+	slimResult, err := writeJSONCompressed(slimPath, slimOutput, pretty)
 	if err != nil {
-		log.Fatalf("Failed to write slim format: %v", err)
+		return fmt.Errorf("write slim format: %w", err)
 	}
-	log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", slimPath, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
+	log.Printf("  Data output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", slimPath, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
 
-	// Optionally fetch and write basemap (OSM roads, parks, water)
-	if *basemap {
-		log.Println("Fetching OSM basemap data...")
-		osmData, err := fetcher.FetchOSMBasemap()
-		if err != nil {
-			log.Printf("Warning: Failed to fetch OSM basemap: %v", err)
-		} else {
-			log.Printf("  Fetched %d OSM elements", len(osmData.Elements))
+	return nil
+}
 
-			roads, parks, water, err := process.ProcessOSMBasemap(osmData)
-			if err != nil {
-				log.Printf("Warning: Failed to process OSM basemap: %v", err)
-			} else {
-				// Version 3: int32 quantized coords + SF land polygon for fill-invert coastline
-				basemapOutput := process.BasemapOutput{
-					Version: 3,
-					Roads:   roads,
-					Parks:   parks,
-					Water:   water,
-					Land:    process.GetSFLandPolygon(), // Simplified SF peninsula polygon
-				}
+// generateBasemapData fetches and processes the OSM basemap
+func generateBasemapData(fetcher *fetch.Fetcher, outputBase string, pretty bool) error {
+	log.Println("Fetching OSM basemap data...")
+	osmData, err := fetcher.FetchOSMBasemap()
+	if err != nil {
+		return fmt.Errorf("fetch OSM basemap: %w", err)
+	}
+	log.Printf("  Fetched %d OSM elements", len(osmData.Elements))
 
-				basemapPath := *outputBase + "-basemap.json"
-				bmResult, err := writeJSONCompressed(basemapPath, basemapOutput, *pretty)
-				if err != nil {
-					log.Printf("Warning: Failed to write basemap: %v", err)
-				} else {
-					log.Printf("  Basemap: %d roads, %d parks, %d water features", len(roads), len(parks), len(water))
-					log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", basemapPath, bmResult.RawKB, bmResult.GzKB, bmResult.BrKB)
-				}
-			}
-		}
+	log.Println("Processing basemap...")
+	roads, parks, water, err := process.ProcessOSMBasemap(osmData)
+	if err != nil {
+		return fmt.Errorf("process OSM basemap: %w", err)
+	}
+	log.Printf("  Basemap: %d roads, %d parks, %d water features", len(roads), len(parks), len(water))
+
+	basemapOutput := process.BasemapOutput{
+		Version: BasemapVersion,
+		Roads:   roads,
+		Parks:   parks,
+		Water:   water,
+		Land:    process.GetSFLandPolygon(),
 	}
 
-	elapsed := time.Since(startTime)
-	log.Printf("Success! Generated in %v", elapsed)
-	fmt.Printf("Generated: %s.br (%.1f KB)\n", slimPath, slimResult.BrKB)
+	basemapPath := outputBase + "-basemap.json"
+	bmResult, err := writeJSONCompressed(basemapPath, basemapOutput, pretty)
+	if err != nil {
+		return fmt.Errorf("write basemap: %w", err)
+	}
+	log.Printf("  Basemap output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", basemapPath, bmResult.RawKB, bmResult.GzKB, bmResult.BrKB)
+
+	return nil
 }
 
 // CompressionResult holds sizes for all compression formats

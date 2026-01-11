@@ -20,8 +20,8 @@ export class DataLoader {
         // Expected data format versions (must match server-side)
         // Version 4: int32 quantized coordinates for all data
         this.EXPECTED_DATA_VERSION = 4;
-        // Version 3: int32 quantized coords + SF land polygon for fill-invert
-        this.EXPECTED_BASEMAP_VERSION = 3;
+        // Version 4: added TI/YBI to land polygon, filtered Marin roads
+        this.EXPECTED_BASEMAP_VERSION = 4;
 
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses

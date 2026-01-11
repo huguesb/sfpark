@@ -19,7 +19,8 @@ mkdir -p "$APP_DIR"/www "$APP_DIR"/generated
 
 # Copy static web assets
 # NB: rsync without preserving metadata, to avoid Etag invalidation
-rsync -r --checksum /deploy/www/ "$APP_DIR"/www/
+rsync -r --checksum --delete /deploy/www/ "$APP_DIR"/www/
+chmod -R ga+r "$APP_DIR/www"
 
 # Generate nginx config using sandbox paths
 # webapp-deploy-receiver will fix $APP_DIR/ -> actual path after sandbox exits
