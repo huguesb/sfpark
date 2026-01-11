@@ -10,6 +10,8 @@
 package process
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"regexp"
@@ -26,14 +28,40 @@ type ProcessedLayer struct {
 
 // StreetSweepingByDay groups features by day index for faster client-side processing
 // Keys are "0" through "7" (Sunday-Saturday, Holiday) and "n" for features with no day
+// DEPRECATED: Use MergedStreetSweeping instead
 type StreetSweepingByDay map[string][]SlimFeature
+
+// Schedule represents a single cleaning schedule for a street segment
+type Schedule struct {
+	D int `json:"d"` // dayIndex (0=Sun, 6=Sat, 7=Holiday)
+	S int `json:"s"` // startMin (minutes since midnight)
+	E int `json:"e"` // endMin
+}
+
+// MergedStreetFeature has coordinates + array of schedules (for multi-day segments)
+type MergedStreetFeature struct {
+	C  string     `json:"c"`            // base64-encoded coords
+	N  string     `json:"n,omitempty"`  // streetName
+	Sd string     `json:"sd,omitempty"` // side (L/R)
+	Z  string     `json:"z,omitempty"`  // RPP zone(s)
+	Hr *int       `json:"hr,omitempty"` // hour limit
+	Sc []Schedule `json:"sc"`           // schedules array
+}
+
+// MergedStreetSweeping is the new format with features + day index
+type MergedStreetSweeping struct {
+	F  []MergedStreetFeature `json:"f"`  // merged features
+	Ix map[string][]int      `json:"ix"` // day -> feature indices for quick lookup
+}
 
 // SlimFeature is a flattened feature with geometry and properties as siblings
 // No "type" fields, no "properties" wrapper - just the data we need
+// Coordinates are base64-encoded little-endian float64 pairs [x,y,x,y,...]
+// Web Mercator world coords (0-256 at zoom 0)
 type SlimFeature struct {
-	// Geometry - just type initial + coords
-	G string      `json:"g"`           // "L" = LineString, "P" = Point, "Y" = Polygon
-	C interface{} `json:"c"`           // coordinates
+	// Geometry - type + binary-encoded coords
+	G string `json:"g"`           // "L" = LineString, "P" = Point, "Y" = Polygon
+	C string `json:"c"`           // base64-encoded float64 pairs (little-endian)
 
 	// Street sweeping fields
 	D  *int    `json:"d,omitempty"`  // dayIndex (0=Sun, 6=Sat, 7=Holiday)
@@ -155,15 +183,14 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON, rppZones []RPPZone) (Stree
 			sf.Sd = side
 		}
 
-		// Coordinates with reduced precision
+		// Coordinates with reduced precision (still in lat/lng for spatial checks)
 		// Skip features with null/invalid geometry (source API sometimes has these)
 		coords := reduceLineStringCoords(f.Geometry.Coordinates)
 		if coords == nil || len(coords) < 2 {
 			continue
 		}
-		sf.C = coords
 
-		// Check if segment is fully contained in RPP zone(s)
+		// Check if segment is fully contained in RPP zone(s) - needs lat/lng
 		if len(rppZones) > 0 {
 			// Convert coords to Points for spatial check
 			linePoints := make([]Point, len(coords))
@@ -180,6 +207,10 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON, rppZones []RPPZone) (Stree
 			}
 		}
 
+		// Convert to world coords and encode as base64 binary
+		worldCoords := latLngCoordsToWorld(coords)
+		sf.C = encodeCoords(worldCoords)
+
 		output[dayKey] = append(output[dayKey], sf)
 	}
 
@@ -188,6 +219,184 @@ func ProcessStreetSweepingByDay(input *fetch.GeoJSON, rppZones []RPPZone) (Stree
 	}
 
 	return output, nil
+}
+
+// ProcessStreetSweepingMerged transforms street sweeping data with merged schedules.
+// Segments with identical coordinates are merged into a single feature with multiple schedules.
+// This eliminates visual artifacts from overlapping segments with different day colors.
+//
+// Output structure:
+//
+//	{
+//	  "f": [...],  // merged features with sc (schedules) array
+//	  "ix": {      // day index for quick lookup
+//	    "0": [0, 5, 12],  // feature indices with Sunday schedules
+//	    "1": [1, 3, 8],   // feature indices with Monday schedules
+//	    ...
+//	  }
+//	}
+func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*MergedStreetSweeping, error) {
+	if input == nil {
+		return nil, fmt.Errorf("nil input")
+	}
+
+	// Map to group features by coordinate string
+	// Key: base64-encoded coords, Value: pointer to merged feature
+	byCoords := make(map[string]*MergedStreetFeature)
+
+	// Track insertion order for stable output
+	var orderedKeys []string
+
+	rppTagged := 0
+
+	for _, f := range input.Features {
+		// Parse weekday to dayIndex
+		var dayIdx int = -1
+		if weekday, ok := f.Properties["weekday"].(string); ok {
+			if idx, found := parseDayIndex(weekday); found {
+				dayIdx = idx
+			}
+		}
+		if dayIdx < 0 {
+			if fullname, ok := f.Properties["fullname"].(string); ok {
+				if idx, found := parseDayIndex(fullname); found {
+					dayIdx = idx
+				}
+			}
+		}
+
+		// Skip features with no valid day (can't create schedule)
+		if dayIdx < 0 {
+			continue
+		}
+
+		// Parse times
+		var startMin, endMin int = -1, -1
+		if fromHour := extractHour(f.Properties["fromhour"]); fromHour >= 0 {
+			startMin = fromHour * 60
+		}
+		if toHour := extractHour(f.Properties["tohour"]); toHour >= 0 {
+			endMin = toHour * 60
+		}
+
+		// Skip if no valid times
+		if startMin < 0 || endMin < 0 {
+			continue
+		}
+
+		// Street name
+		var streetName string
+		if name, ok := f.Properties["corridor"].(string); ok && name != "" {
+			streetName = name
+		} else if name, ok := f.Properties["street_name"].(string); ok && name != "" {
+			streetName = name
+		}
+
+		// Side
+		var side string
+		if s, ok := f.Properties["cnnrightleft"].(string); ok {
+			side = s
+		}
+
+		// Coordinates with reduced precision
+		coords := reduceLineStringCoords(f.Geometry.Coordinates)
+		if coords == nil || len(coords) < 2 {
+			continue
+		}
+
+		// Convert to world coords and encode
+		worldCoords := latLngCoordsToWorld(coords)
+		encodedCoords := encodeCoords(worldCoords)
+
+		// Merge key includes side - L and R are different segments
+		mergeKey := encodedCoords + "|" + side
+
+		// Create schedule
+		schedule := Schedule{D: dayIdx, S: startMin, E: endMin}
+
+		// Check if we already have a feature with these coords + side
+		if existing, ok := byCoords[mergeKey]; ok {
+			// Add schedule to existing feature
+			existing.Sc = append(existing.Sc, schedule)
+		} else {
+			// Create new merged feature
+			mf := &MergedStreetFeature{
+				C:  encodedCoords,
+				N:  streetName,
+				Sd: side,
+				Sc: []Schedule{schedule},
+			}
+
+			// Check RPP zone containment
+			if len(rppZones) > 0 {
+				linePoints := make([]Point, len(coords))
+				for i, c := range coords {
+					linePoints[i] = Point{Lng: c[0], Lat: c[1]}
+				}
+				zones, minHrLimit := FindContainingZones(linePoints, rppZones)
+				if zones != "" {
+					mf.Z = zones
+					mf.Hr = &minHrLimit
+					rppTagged++
+				}
+			}
+
+			byCoords[mergeKey] = mf
+			orderedKeys = append(orderedKeys, mergeKey)
+		}
+	}
+
+	// Build output with stable ordering
+	features := make([]MergedStreetFeature, 0, len(orderedKeys))
+	coordToIndex := make(map[string]int)
+
+	for i, key := range orderedKeys {
+		features = append(features, *byCoords[key])
+		coordToIndex[key] = i
+	}
+
+	// Build day index
+	dayIndex := make(map[string][]int)
+	for i := 0; i <= 7; i++ {
+		dayIndex[strconv.Itoa(i)] = make([]int, 0)
+	}
+
+	for idx, mf := range features {
+		// Track which days this feature has (avoid duplicates)
+		daysForFeature := make(map[int]bool)
+		for _, sc := range mf.Sc {
+			daysForFeature[sc.D] = true
+		}
+		for day := range daysForFeature {
+			dayKey := strconv.Itoa(day)
+			dayIndex[dayKey] = append(dayIndex[dayKey], idx)
+		}
+	}
+
+	// Log stats
+	totalSchedules := 0
+	for _, mf := range features {
+		totalSchedules += len(mf.Sc)
+	}
+	multiDay := 0
+	for _, mf := range features {
+		if len(mf.Sc) > 1 {
+			multiDay++
+		}
+	}
+
+	fmt.Printf("    Merged: %d raw features -> %d unique segments (%d multi-day)\n",
+		len(input.Features), len(features), multiDay)
+	fmt.Printf("    Schedules: %d total across %d segments\n", totalSchedules, len(features))
+
+	if len(rppZones) > 0 {
+		fmt.Printf("    Tagged %d segments with RPP zone info\n", rppTagged)
+	}
+
+	return &MergedStreetSweeping{
+		F:  features,
+		Ix: dayIndex,
+	}, nil
 }
 
 // ProcessParkingMetersSlim transforms parking meter data to slim format
@@ -207,10 +416,13 @@ func ProcessParkingMetersSlim(input []fetch.ParkingMeter) (*ProcessedLayer, erro
 			continue
 		}
 
+		// Convert to world coords and encode as base64
+		x, y := latLngToWorld(lat, lng)
+
 		active := m.ActiveMeterFlag == "Y"
 		sf := SlimFeature{
 			G:  "P", // Point
-			C:  []float64{roundCoord(lng), roundCoord(lat)},
+			C:  encodePoint(x, y),
 			N:  m.StreetName,
 			R:  m.Rates,
 			A:  &active,
@@ -252,11 +464,12 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 			sf.Sl = &l
 		}
 
-		// Point coordinates
+		// Point coordinates - convert to world coords and encode as base64
 		if coords, ok := f.Geometry.Coordinates.([]interface{}); ok && len(coords) >= 2 {
 			lng := toFloat64(coords[0])
 			lat := toFloat64(coords[1])
-			sf.C = []float64{roundCoord(lng), roundCoord(lat)}
+			x, y := latLngToWorld(lat, lng)
+			sf.C = encodePoint(x, y)
 		}
 
 		output.Features = append(output.Features, sf)
@@ -395,17 +608,20 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 			continue
 		}
 
-		// Build polygon ring
+		// Build polygon ring in world coords
 		ring := make([][]float64, 0, len(hull)+1)
 		for _, p := range hull {
-			ring = append(ring, []float64{roundCoord(p.Lng), roundCoord(p.Lat)})
+			x, y := latLngToWorld(p.Lat, p.Lng)
+			ring = append(ring, []float64{x, y})
 		}
-		ring = append(ring, []float64{roundCoord(hull[0].Lng), roundCoord(hull[0].Lat)})
+		// Close the ring
+		x, y := latLngToWorld(hull[0].Lat, hull[0].Lng)
+		ring = append(ring, []float64{x, y})
 
 		hrLimit := zd.Props["hrLimit"].(int)
 		sf := SlimFeature{
 			G:  "Y", // Polygon
-			C:  [][][]float64{ring},
+			C:  encodePolygonRing(ring),
 			Z:  zd.Props["zone"].(string),
 			Hr: &hrLimit,
 		}
@@ -533,6 +749,55 @@ func roundCoord(coord float64) float64 {
 	return math.Round(coord*1000000) / 1000000
 }
 
+// latLngToWorld converts lat/lng to Web Mercator world coordinates (0-256 at zoom 0)
+// Returns [x, y] where x is derived from longitude and y from latitude
+func latLngToWorld(lat, lng float64) (float64, float64) {
+	x := (lng + 180) / 360 * 256
+	latRad := lat * math.Pi / 180
+	y := (1 - math.Log(math.Tan(latRad)+1/math.Cos(latRad))/math.Pi) / 2 * 256
+	return x, y
+}
+
+// roundWorld rounds world coordinate to 6 decimal places
+// At zoom 18, 1 pixel = 256/2^18 ≈ 0.000001, so 6 decimals gives sub-pixel precision
+func roundWorld(coord float64) float64 {
+	return math.Round(coord*1000000) / 1000000
+}
+
+// latLngCoordsToWorld converts a slice of [lng, lat] coords to [x, y] world coords
+func latLngCoordsToWorld(coords [][]float64) [][]float64 {
+	result := make([][]float64, len(coords))
+	for i, c := range coords {
+		x, y := latLngToWorld(c[1], c[0]) // c is [lng, lat], function wants (lat, lng)
+		result[i] = []float64{x, y}       // No rounding - we'll preserve full precision
+	}
+	return result
+}
+
+// encodeCoords encodes a slice of [x, y] world coords as base64 little-endian float64s
+// Output is a compact binary representation: x0,y0,x1,y1,... as float64 pairs
+func encodeCoords(coords [][]float64) string {
+	buf := make([]byte, len(coords)*16) // 2 float64s per coord = 16 bytes
+	for i, c := range coords {
+		binary.LittleEndian.PutUint64(buf[i*16:], math.Float64bits(c[0]))
+		binary.LittleEndian.PutUint64(buf[i*16+8:], math.Float64bits(c[1]))
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
+// encodePoint encodes a single [x, y] point as base64
+func encodePoint(x, y float64) string {
+	buf := make([]byte, 16)
+	binary.LittleEndian.PutUint64(buf[0:], math.Float64bits(x))
+	binary.LittleEndian.PutUint64(buf[8:], math.Float64bits(y))
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
+// encodePolygonRing encodes a polygon ring (closed linestring) as base64
+func encodePolygonRing(ring [][]float64) string {
+	return encodeCoords(ring)
+}
+
 // toFloat64 converts interface{} to float64
 func toFloat64(v interface{}) float64 {
 	switch n := v.(type) {
@@ -550,4 +815,92 @@ func toFloat64(v interface{}) float64 {
 	default:
 		return 0
 	}
+}
+
+// BasemapFeature is a slim feature for the basemap layer
+// Coordinates are base64-encoded little-endian float64 pairs [x,y,x,y,...]
+type BasemapFeature struct {
+	C string `json:"c"`           // base64-encoded world coords (Web Mercator, 0-256 at zoom 0)
+	T int    `json:"t,omitempty"` // type: roads=1-6 (tier), parks/water don't need it
+	N string `json:"n,omitempty"` // name (for labels)
+}
+
+// BasemapOutput is the output format for the basemap
+type BasemapOutput struct {
+	Version int              `json:"v"`
+	Roads   []BasemapFeature `json:"r"`           // road linestrings
+	Parks   []BasemapFeature `json:"p,omitempty"` // park polygons
+	Water   []BasemapFeature `json:"w,omitempty"` // water polygons/coastlines
+}
+
+// Highway type to numeric tier mapping (lower = more important = rendered thicker)
+var highwayTier = map[string]int{
+	"motorway":       1,
+	"motorway_link":  1,
+	"trunk":          2,
+	"trunk_link":     2,
+	"primary":        3,
+	"primary_link":   3,
+	"secondary":      4,
+	"secondary_link": 4,
+	"tertiary":       5,
+	"tertiary_link":  5,
+	"residential":    6,
+	"unclassified":   6,
+	"living_street":  6,
+}
+
+// ProcessOSMBasemap converts Overpass response to slim basemap format
+// Returns roads, parks, and water features separately
+func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []BasemapFeature, err error) {
+	if input == nil {
+		return nil, nil, nil, fmt.Errorf("nil input")
+	}
+
+	roads = make([]BasemapFeature, 0)
+	parks = make([]BasemapFeature, 0)
+	water = make([]BasemapFeature, 0)
+
+	for _, elem := range input.Elements {
+		if len(elem.Geometry) < 2 {
+			continue
+		}
+
+		// Extract coordinates and convert to world coords
+		coords := make([][]float64, len(elem.Geometry))
+		for i, node := range elem.Geometry {
+			x, y := latLngToWorld(node.Lat, node.Lon)
+			coords[i] = []float64{x, y}
+		}
+
+		// Encode as base64 binary
+		encodedCoords := encodeCoords(coords)
+
+		// Classify by tags
+		if highway := elem.Tags["highway"]; highway != "" {
+			// Road
+			tier, ok := highwayTier[highway]
+			if !ok {
+				tier = 6
+			}
+			feature := BasemapFeature{C: encodedCoords, T: tier}
+			if name := elem.Tags["name"]; name != "" && tier <= 4 {
+				feature.N = name
+			}
+			roads = append(roads, feature)
+		} else if elem.Tags["leisure"] == "park" || elem.Tags["landuse"] == "recreation_ground" {
+			// Park
+			feature := BasemapFeature{C: encodedCoords}
+			if name := elem.Tags["name"]; name != "" {
+				feature.N = name
+			}
+			parks = append(parks, feature)
+		} else if elem.Tags["natural"] == "water" || elem.Tags["natural"] == "bay" ||
+			elem.Tags["natural"] == "coastline" || elem.Tags["waterway"] == "riverbank" {
+			// Water/coastline
+			water = append(water, BasemapFeature{C: encodedCoords})
+		}
+	}
+
+	return roads, parks, water, nil
 }

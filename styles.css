@@ -35,6 +35,32 @@ body {
     z-index: 0;
 }
 
+/* Custom SFParkMap Canvas */
+.sfpark-map-canvas {
+    touch-action: none; /* Prevent browser gestures interfering */
+}
+
+/* Custom map popup container */
+.sfpark-popup-container {
+    z-index: 1000;
+}
+
+/* Custom map popup styling */
+.sfpark-popup {
+    animation: popup-fade-in 0.15s ease-out;
+}
+
+@keyframes popup-fade-in {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
 /* Move Leaflet zoom controls to bottom right */
 .leaflet-top.leaflet-left {
     top: auto;
@@ -681,6 +707,17 @@ body {
     margin-top: 4px;
     font-size: 11px;
     font-weight: 500;
+}
+
+.street-schedule-list {
+    margin: 4px 0 0 0;
+    padding: 0 0 0 16px;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+.street-schedule-list li {
+    margin: 2px 0;
 }
 
 /* Utility Classes */

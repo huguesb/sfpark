@@ -15,20 +15,68 @@ export class DataLoader {
         this.memoryCache = new Map();
         this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
         this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v10'; // Increment to invalidate old cache (v10 = pre-processed format)
+        this.CACHE_VERSION = 'v11'; // Increment to invalidate old cache (v11 = binary coords)
         this.MAX_RETRIES = 3;
         this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
 
+        // Expected data format versions (must match server-side)
+        // Version 3: merged street segments with schedules array + day index
+        this.EXPECTED_DATA_VERSION = 3;
+        this.EXPECTED_BASEMAP_VERSION = 2;
+
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses
-        // Slim format: smaller, faster parsing
-        this.PROXY_URL = 'https://app.betakappaphi.com/sfpark/data.json';
+        // Host-relative URLs allow main/staging switch
+        this.PROXY_URL = '/sfpark/data.json';
+        this.BASEMAP_URL = '/sfpark/data-basemap.json';
 
         // Cached pre-processed data (all layers in one object)
         this.preprocessedData = null;
+        this.basemapData = null;
 
         // Clear old version caches on init
         this.clearOldVersionCaches();
+    }
+
+    /**
+     * Decode base64-encoded little-endian float64 pairs to Float64Array
+     * Input: base64 string encoding [x0,y0,x1,y1,...] as float64 pairs
+     * Output: Float64Array with flat [x0,y0,x1,y1,...] layout
+     *
+     * Using a contiguous typed array instead of nested arrays reduces:
+     * - Memory overhead (no per-point array object)
+     * - GC pressure (single allocation vs thousands)
+     * - Pointer chasing (better cache locality)
+     *
+     * @param {string} base64 Base64-encoded coords
+     * @returns {Float64Array} Flat array of [x,y,x,y,...] coordinates
+     */
+    decodeCoords(base64) {
+        // Decode base64 to binary
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+
+        // Create Float64Array view over the buffer
+        // Note: We need to copy because the original buffer may not be aligned
+        const floats = new Float64Array(bytes.length / 8);
+        const view = new DataView(bytes.buffer);
+        for (let i = 0; i < floats.length; i++) {
+            floats[i] = view.getFloat64(i * 8, true); // true = little-endian
+        }
+
+        return floats;
+    }
+
+    /**
+     * Decode base64-encoded single point to [x, y]
+     * @param {string} base64 Base64-encoded point
+     * @returns {Float64Array} [x, y] as Float64Array(2)
+     */
+    decodePoint(base64) {
+        return this.decodeCoords(base64); // Returns Float64Array([x, y])
     }
 
     /**
@@ -310,6 +358,47 @@ export class DataLoader {
     }
 
     /**
+     * Show version mismatch warning in UI
+     * @param {string} dataType 'data' or 'basemap'
+     * @param {number} serverVersion Version from server
+     * @param {number} expectedVersion Version expected by client
+     */
+    showVersionMismatchWarning(dataType, serverVersion, expectedVersion) {
+        console.error(`Version mismatch for ${dataType}: server v${serverVersion}, expected v${expectedVersion}`);
+
+        // Try to show existing warning element if it exists
+        const warning = document.getElementById('version-mismatch-warning');
+        if (warning) {
+            warning.classList.remove('hidden');
+            return;
+        }
+
+        // Otherwise create a toast notification
+        const toast = document.createElement('div');
+        toast.id = 'version-mismatch-warning';
+        toast.style.cssText = `
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #dc3545;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            z-index: 10000;
+            font-family: system-ui, sans-serif;
+            font-size: 14px;
+            text-align: center;
+        `;
+        toast.innerHTML = `
+            <strong>Update Required</strong><br>
+            Data format has changed. Please <a href="javascript:location.reload()" style="color: white; text-decoration: underline;">refresh the page</a>.
+        `;
+        document.body.appendChild(toast);
+    }
+
+    /**
      * Sleep for specified milliseconds
      * @param {number} ms Milliseconds to sleep
      * @returns {Promise<void>}
@@ -366,22 +455,32 @@ export class DataLoader {
 
         const data = await response.json();
 
+        // Verify data format version matches expected
+        const serverVersion = data.v || data.version;
+        if (serverVersion !== this.EXPECTED_DATA_VERSION) {
+            const error = new Error(
+                `Data format version mismatch: server has v${serverVersion}, client expects v${this.EXPECTED_DATA_VERSION}. ` +
+                `Please refresh the page or clear your browser cache.`
+            );
+            error.isVersionMismatch = true;
+            this.showVersionMismatchWarning('data', serverVersion, this.EXPECTED_DATA_VERSION);
+            throw error;
+        }
+
         const elapsed = (performance.now() - startTime).toFixed(0);
-        console.log(`✓ Pre-processed data loaded in ${elapsed}ms (version: ${data.v || data.version})`);
+        console.log(`✓ Pre-processed data loaded in ${elapsed}ms (version: ${serverVersion})`);
 
         return data;
     }
 
     /**
-     * Get a specific layer from pre-processed data
-     * Handles both slim format (v=1, l.sw) and GeoJSON format (version=1, layers.streetSweeping)
+     * Get a specific layer from pre-processed data (v3 format)
      * @param {string} layerName Layer name (streetSweeping, parkingMeters, rppZones, blueZones)
-     * @returns {Promise<Object>} GeoJSON-compatible data for the layer
+     * @returns {Promise<Object>} Decoded layer data
      */
     async getLayer(layerName) {
         const data = await this.fetchPreprocessedData();
 
-        // Map layer names to slim format keys
         const slimKeys = {
             streetSweeping: 'sw',
             parkingMeters: 'pm',
@@ -389,108 +488,95 @@ export class DataLoader {
             blueZones: 'bz'
         };
 
-        // Check for slim format (has 'l' instead of 'layers')
-        const layers = data.l || data.layers;
+        const layers = data.l;
         if (!layers) return null;
 
-        // Get layer data (try slim key first, then full name)
         const slimKey = slimKeys[layerName];
-        let layerData = layers[slimKey] || layers[layerName];
+        const layerData = layers[slimKey];
         if (!layerData) return null;
 
-        // Handle street sweeping day-bucketed format
-        // New format: { "0": [...], "1": [...], ..., "6": [...], "n": [...] }
-        // where keys are day indices and "n" is for features with no day
-        if (layerName === 'streetSweeping' && !Array.isArray(layerData) && typeof layerData === 'object') {
-            return this.convertDayBucketedToGeoJSON(layerData);
+        // Street sweeping: merged format with schedules array
+        if (layerName === 'streetSweeping') {
+            return this.convertMergedStreetSweeping(layerData);
         }
 
-        // If slim format (array of features), convert to GeoJSON-like structure
+        // Other layers: array of slim features
         if (Array.isArray(layerData)) {
-            return this.convertSlimToGeoJSON(layerName, layerData);
+            return this.decodeSlimFeatures(layerName, layerData);
         }
 
         return layerData;
     }
 
     /**
-     * Convert day-bucketed street sweeping format to GeoJSON
-     * Stores the day buckets for efficient color calculation
+     * Convert merged street sweeping format
      *
-     * OPTIMIZATION: We reuse the slim feature objects directly as properties
-     * instead of creating new objects. This eliminates ~38K object allocations.
-     * Code that accesses properties uses slim keys (d, s, e, n, sd) directly.
+     * Merged format has:
+     * - f: array of features with sc (schedules) array
+     * - ix: day index mapping day -> feature indices
      *
-     * @param {Object} bucketedData Object with day keys ("0"-"6", "n")
-     * @returns {Object} GeoJSON-like FeatureCollection with _dayBuckets metadata
+     * Output: simple array with decoded coords + properties
+     * Simple format - just the data we need
+     *
+     * @param {Object} mergedData Object with f and ix properties
+     * @returns {Object} {features: [...], _dayIndex: {...}}
      */
-    convertDayBucketedToGeoJSON(bucketedData) {
-        const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-        const allFeatures = [];
-        const dayBuckets = {}; // Store feature index ranges per day
+    convertMergedStreetSweeping(mergedData) {
+        const { f: rawFeatures, ix: dayIndex } = mergedData;
 
-        // Process each day bucket
-        for (const [dayKey, features] of Object.entries(bucketedData)) {
-            if (!features || !Array.isArray(features)) continue;
+        // Simple format: decode coords, keep properties flat
+        const features = rawFeatures.map(mf => ({
+            coords: this.decodeCoords(mf.c),  // Float64Array
+            sc: mf.sc,   // schedules array
+            n: mf.n,     // street name
+            sd: mf.sd,   // side (L/R)
+            z: mf.z,     // RPP zone(s)
+            hr: mf.hr    // hour limit
+        }));
 
-            const startIndex = allFeatures.length;
-
-            for (const f of features) {
-                // Reuse slim object directly as properties (no new object allocation!)
-                // Slim keys: d=dayIndex, s=startMin, e=endMin, n=streetName, sd=side
-                allFeatures.push({
-                    type: 'Feature',
-                    geometry: { type: 'LineString', coordinates: f.c },
-                    properties: f
-                });
-            }
-
-            const endIndex = allFeatures.length;
-            if (endIndex > startIndex) {
-                dayBuckets[dayKey] = { start: startIndex, end: endIndex };
-            }
-        }
-
-        console.log(`  Day buckets: ${Object.keys(dayBuckets).filter(k => k !== 'n').map(k => `${dayNames[k] || 'No day'}: ${dayBuckets[k].end - dayBuckets[k].start}`).join(', ')}`);
+        // Log stats
+        const multiDay = features.filter(f => f.sc.length > 1).length;
+        const totalSchedules = features.reduce((sum, f) => sum + f.sc.length, 0);
+        console.log(`  Merged street sweeping: ${features.length} segments (${multiDay} multi-day, ${totalSchedules} total schedules)`);
 
         return {
-            type: 'FeatureCollection',
-            features: allFeatures,
-            _dayBuckets: dayBuckets // Metadata for smartView to use
+            features,
+            _dayIndex: dayIndex
         };
     }
 
     /**
-     * Convert slim format features to GeoJSON-compatible format
+     * Decode slim format features
+     * Used for: parkingMeters, rppZones, blueZones (NOT streetSweeping)
      *
-     * OPTIMIZATION: We reuse the slim feature objects directly as properties
-     * instead of creating new objects. Code uses slim keys directly:
-     *   Street sweeping: d, s, e, n, sd
-     *   Parking meters: n, r, a, mt
-     *   RPP zones: z, hr
-     *   Blue zones: ad, lg, dt, sl
+     * Output format:
+     *   Points (P): {x, y, ...props} - world coordinates
+     *   Polygons (Y): {rings: [Float64Array], ...props} - world coordinates
      *
      * @param {string} layerName Layer name
      * @param {Array} features Slim format features
-     * @returns {Object} GeoJSON-like FeatureCollection
+     * @returns {Object} {features: [...]}
      */
-    convertSlimToGeoJSON(layerName, features) {
-        const geomTypes = { 'L': 'LineString', 'P': 'Point', 'Y': 'Polygon' };
-
+    decodeSlimFeatures(layerName, features) {
         const converted = features.map(f => {
-            const geomType = geomTypes[f.g] || f.g;
-            // Reuse slim object directly as properties (no new object allocation!)
-            return {
-                type: 'Feature',
-                geometry: { type: geomType, coordinates: f.c },
-                properties: f
-            };
+            const geomType = f.g;
+
+            if (geomType === 'P') {
+                // Point: decode to x, y world coords
+                const coords = this.decodePoint(f.c);
+                return { x: coords[0], y: coords[1], ...f, c: undefined, g: undefined };
+            } else if (geomType === 'Y') {
+                // Polygon: decode ring coords
+                const ring = this.decodeCoords(f.c);
+                return { rings: [ring], ...f, c: undefined, g: undefined };
+            } else {
+                // LineString: decode coords
+                const coords = this.decodeCoords(f.c);
+                return { coords, ...f, c: undefined, g: undefined };
+            }
         });
 
-        return {
-            type: 'FeatureCollection',
-            features: converted
-        };
+        return { features: converted };
     }
 
     /**
@@ -508,58 +594,122 @@ export class DataLoader {
 
     /**
      * Fetch parking regulations data (RPP zones)
-     * Uses pre-processed convex hull polygons from the proxy
-     * @returns {Promise<Object>} GeoJSON data
+     * @returns {Promise<Object>} {features: [{rings, z, hr, ...}]}
      */
     async fetchParkingRegulations() {
         const layer = await this.getLayer('rppZones');
         if (layer) {
-            console.log(`✓ RPP zones: ${layer.features?.length || 0} zone polygons (pre-aggregated)`);
+            console.log(`✓ RPP zones: ${layer.features?.length || 0} polygons`);
             return layer;
         }
-        throw new Error('Failed to load RPP zones from proxy');
+        throw new Error('Failed to load RPP zones');
     }
 
     /**
      * Fetch street sweeping data
-     * Uses pre-processed data with pre-parsed day/time integers
-     * @returns {Promise<Object>} GeoJSON data
+     * @returns {Promise<Object>} {features: [{coords, sc, n, sd, ...}], _dayIndex}
      */
     async fetchStreetSweeping() {
         const layer = await this.getLayer('streetSweeping');
         if (layer) {
-            console.log(`✓ Street sweeping: ${layer.features?.length || 0} features (pre-processed)`);
+            console.log(`✓ Street sweeping: ${layer.features?.length || 0} segments`);
             return layer;
         }
-        throw new Error('Failed to load street sweeping from proxy');
+        throw new Error('Failed to load street sweeping');
     }
 
     /**
      * Fetch parking meters data
-     * Uses pre-processed GeoJSON data
-     * @returns {Promise<Object>} GeoJSON data
+     * @returns {Promise<Object>} {features: [{x, y, n, r, a, mt, ...}]}
      */
     async fetchParkingMeters() {
         const layer = await this.getLayer('parkingMeters');
         if (layer) {
-            console.log(`✓ Parking meters: ${layer.features?.length || 0} features (pre-processed)`);
+            console.log(`✓ Parking meters: ${layer.features?.length || 0} points`);
             return layer;
         }
-        throw new Error('Failed to load parking meters from proxy');
+        throw new Error('Failed to load parking meters');
     }
 
     /**
      * Fetch blue zones (accessible parking) data
-     * Uses pre-processed data
-     * @returns {Promise<Object>} GeoJSON data
+     * @returns {Promise<Object>} {features: [{x, y, ad, lg, dt, sl, ...}]}
      */
     async fetchBlueZones() {
         const layer = await this.getLayer('blueZones');
         if (layer) {
-            console.log(`✓ Blue zones: ${layer.features?.length || 0} features (pre-processed)`);
+            console.log(`✓ Blue zones: ${layer.features?.length || 0} points`);
             return layer;
         }
-        throw new Error('Failed to load blue zones from proxy');
+        throw new Error('Failed to load blue zones');
+    }
+
+    /**
+     * Fetch basemap data (OSM roads, parks, water)
+     * @returns {Promise<Object>} Basemap data with roads, parks, water arrays
+     */
+    async fetchBasemap() {
+        // Return cached if available
+        if (this.basemapData) {
+            return this.basemapData;
+        }
+
+        // Check for in-flight request
+        if (this._basemapFetchInProgress) {
+            return this._basemapFetchInProgress;
+        }
+
+        this._basemapFetchInProgress = (async () => {
+            console.log('Fetching basemap data...');
+            const startTime = performance.now();
+
+            const response = await this.fetchWithTimeout(this.BASEMAP_URL, 30000);
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+            }
+
+            const data = await response.json();
+
+            // Verify basemap format version matches expected
+            const serverVersion = data.v;
+            if (serverVersion !== this.EXPECTED_BASEMAP_VERSION) {
+                const error = new Error(
+                    `Basemap format version mismatch: server has v${serverVersion}, client expects v${this.EXPECTED_BASEMAP_VERSION}. ` +
+                    `Please refresh the page or clear your browser cache.`
+                );
+                error.isVersionMismatch = true;
+                this.showVersionMismatchWarning('basemap', serverVersion, this.EXPECTED_BASEMAP_VERSION);
+                throw error;
+            }
+
+            // Decode base64 coords for all basemap features
+            const decodeFeatures = (features) => {
+                if (!features) return [];
+                return features.map(f => ({
+                    ...f,
+                    c: this.decodeCoords(f.c)
+                }));
+            };
+
+            const decoded = {
+                v: data.v,
+                r: decodeFeatures(data.r),
+                p: decodeFeatures(data.p),
+                w: decodeFeatures(data.w)
+            };
+
+            const elapsed = (performance.now() - startTime).toFixed(0);
+            console.log(`✓ Basemap loaded: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water in ${elapsed}ms`);
+
+            this.basemapData = decoded;
+            return decoded;
+        })();
+
+        try {
+            return await this._basemapFetchInProgress;
+        } finally {
+            this._basemapFetchInProgress = null;
+        }
     }
 
     /**
@@ -586,7 +736,15 @@ export class DataLoader {
                     // Check if data has valid features
                     let hasValidData = true;
                     if (data && data.features) {
-                        const validFeatures = data.features.filter(f => f.geometry && f.geometry.type);
+                        // Validate based on feature type:
+                        // - Streets: f.coords (Float64Array)
+                        // - Points: f.x defined
+                        // - Polygons: f.rings
+                        const validFeatures = data.features.filter(f =>
+                            (f.coords && f.coords.length >= 4) ||
+                            (f.x !== undefined && f.y !== undefined) ||
+                            (f.rings && f.rings.length > 0)
+                        );
                         hasValidData = validFeatures.length > 0;
 
                         if (!hasValidData) {

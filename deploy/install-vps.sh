@@ -43,6 +43,18 @@ location = /sfpark/data.json {
     add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
 }
 
+location = /sfpark/data-basemap.json {
+    alias $APP_DIR/generated/data-basemap.json;
+    gzip_static on;
+    add_header Cache-Control "public, max-age=604800";  # 7 days - OSM data is stable
+    etag on;
+    gzip on;
+    gzip_types application/json;
+    add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, OPTIONS";
+    add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
+}
+
 location /sfpark/ {
     alias $APP_DIR/www/;
     gzip_static on;

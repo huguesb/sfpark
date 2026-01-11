@@ -581,12 +581,12 @@ export class SmartViewController {
     }
 
     /**
-     * Fast color calculation using pre-parsed integers (slim keys)
-     * Returns color based on when street cleaning happens:
-     *   Red:    Street cleaning NOW (in progress)
-     *   Orange: Street cleaning later today (upcoming)
-     *   Yellow: Street cleaning tomorrow
-     *   Green:  Already done today, or not until day after tomorrow
+     * Fast color calculation for merged segments with multiple schedules
+     * Returns the MOST URGENT color across all schedules:
+     *   Red:    Street cleaning NOW (in progress) - priority 3
+     *   Orange: Street cleaning later today (upcoming) - priority 2
+     *   Yellow: Street cleaning tomorrow - priority 1
+     *   Green:  Already done today, or not until day after tomorrow - priority 0
      *
      * Holiday handling (day index 7):
      *   - On holidays: Holiday schedules (d=7) are active, regular schedules are suspended
@@ -594,14 +594,50 @@ export class SmartViewController {
      *
      * Uses cached time values from _cacheCurrentTime() for performance.
      *
-     * @param {Object} props Feature properties with slim keys (d, s, e)
+     * @param {Object} props Feature properties with sc (schedules) array
      * @returns {string} Color hex code
      */
     getSmartSweepingColorFast(props) {
-        // Slim keys: d=dayIndex, s=startMin, e=endMin
-        const dayIndex = props.d;
-        const startMin = props.s;
-        const endMin = props.e;
+        // New format: props.sc is array of schedules [{d, s, e}, ...]
+        const schedules = props.sc;
+        if (!schedules || schedules.length === 0) {
+            return '#808080';  // Gray: no schedules
+        }
+
+        // Color priorities (higher = more urgent)
+        const colorPriority = {
+            '#ff0000': 3,  // Red: NOW
+            '#ffa500': 2,  // Orange: later today
+            '#ffff00': 1,  // Yellow: tomorrow
+            '#81c784': 0,  // Green: 2+ days away
+            '#808080': -1  // Gray: incomplete
+        };
+
+        let bestColor = '#81c784';  // Default to green
+        let bestPriority = 0;
+
+        // Check each schedule and keep the most urgent color
+        for (const schedule of schedules) {
+            const color = this._getScheduleColor(schedule);
+            const priority = colorPriority[color] ?? -1;
+            if (priority > bestPriority) {
+                bestPriority = priority;
+                bestColor = color;
+            }
+            // Early exit if we found red (most urgent)
+            if (bestPriority === 3) break;
+        }
+
+        return bestColor;
+    }
+
+    /**
+     * Get color for a single schedule
+     * @param {Object} schedule Schedule object with d, s, e
+     * @returns {string} Color hex code
+     */
+    _getScheduleColor(schedule) {
+        const { d: dayIndex, s: startMin, e: endMin } = schedule;
 
         // Validate required fields
         if (dayIndex === undefined || startMin === undefined || endMin === undefined) {
@@ -609,7 +645,6 @@ export class SmartViewController {
         }
 
         // Use cached time values (set by _cacheCurrentTime before refresh loop)
-        // Fallback to predictedDate if cache not yet initialized
         const currentDayIndex = this._cachedDayIndex ?? this.predictedDate?.getDay() ?? new Date().getDay();
         const currentMinutes = this._cachedMinutes ?? 0;
         const tomorrowDayIndex = this._cachedTomorrowIndex ?? ((currentDayIndex + 1) % 7);
@@ -621,7 +656,6 @@ export class SmartViewController {
         // Holiday logic: Holiday schedules only apply on holidays
         if (isHolidaySchedule) {
             if (todayIsHoliday) {
-                // Today is a holiday: check Holiday schedule time window
                 if (currentMinutes >= startMin && currentMinutes < endMin) {
                     return '#ff0000';  // Red: Holiday cleaning NOW
                 }
@@ -633,32 +667,26 @@ export class SmartViewController {
             if (tomorrowIsHoliday) {
                 return '#ffff00';  // Yellow: Holiday cleaning tomorrow
             }
-            // Not a holiday today or tomorrow: Holiday schedule doesn't apply
             return '#81c784';  // Green: No holiday cleaning scheduled
         }
 
         // Regular schedule logic (non-holiday features)
         // On holidays, regular cleaning is suspended
         if (todayIsHoliday && dayIndex === currentDayIndex) {
-            // Today is a holiday but this is a regular schedule - no cleaning today
             return '#81c784';  // Green: Holiday, regular cleaning suspended
         }
         if (tomorrowIsHoliday && dayIndex === tomorrowDayIndex) {
-            // Tomorrow is a holiday - regular cleaning suspended
             return '#81c784';  // Green: Tomorrow is holiday, regular cleaning suspended
         }
 
         // Same day as sweeping
         if (dayIndex === currentDayIndex) {
-            // Currently in sweeping window
             if (currentMinutes >= startMin && currentMinutes < endMin) {
                 return '#ff0000';  // Red: No parking now
             }
-            // Before sweeping window
             if (currentMinutes < startMin) {
                 return '#ffa500';  // Orange: Sweeping later today
             }
-            // After sweeping window
             return '#81c784';  // Green: Already done today
         }
 
@@ -759,39 +787,8 @@ export class SmartViewController {
      * Apply zone filter to RPP layer
      */
     applyZoneFilter() {
-        const layer = this.layerManager.layerGroups.get('parkingRegulations');
-        if (!layer) {
-            console.warn('RPP layer not loaded yet, cannot apply filter');
-            return;
-        }
-
-        layer.eachLayer((sublayer) => {
-            const zone = sublayer.feature?.properties?.z;  // slim key: z=zone
-            const baseStyle = this.layerManager.getFeatureStyle('parkingRegulations', sublayer.feature);
-
-            // Determine if this zone should be visible based on dropdown selection
-            let shouldShow;
-            if (this.selectedZone === 'none') {
-                // "None" selected: hide all zones
-                shouldShow = false;
-            } else if (!this.selectedZone) {
-                // "Show all" or no selection: show all zones
-                shouldShow = true;
-            } else {
-                // Specific zone selected: show only that zone
-                shouldShow = zone === this.selectedZone;
-            }
-
-            if (shouldShow) {
-                // Show this zone with proper styling
-                sublayer.setStyle({ ...baseStyle, opacity: 0.7, fillOpacity: 0.2 });
-                sublayer._isFiltered = false;
-            } else {
-                // Hide this zone
-                sublayer.setStyle({ opacity: 0, fillOpacity: 0 });
-                sublayer._isFiltered = true;
-            }
-        });
+        // Use layer manager's zone filter (custom map only)
+        this.layerManager.setZoneFilter(this.selectedZone);
 
         const displayZone = this.selectedZone === 'none' ? 'none (hidden)' : (this.selectedZone || 'all zones');
         console.log(`Zone filter applied: showing ${displayZone}`);
@@ -898,7 +895,6 @@ export class SmartViewController {
 
     /**
      * Refresh street sweeping layer to apply new colors
-     * Uses day buckets for efficient color assignment when available
      */
     refreshStreetSweeping() {
         const layer = this.layerManager.layerGroups.get('streetSweeping');
@@ -912,124 +908,17 @@ export class SmartViewController {
         // Cache current time values once for all features (perf optimization)
         this._cacheCurrentTime();
 
-        // Check if this is our custom CanvasStreetLayer
         const canvasLayer = this.layerManager.getCanvasStreetLayer();
-        if (canvasLayer && layer === canvasLayer) {
-            // CanvasStreetLayer: update color function and refresh
+        if (canvasLayer) {
             canvasLayer.setColorFunction((props) => {
                 return this.currentMode === 'simple'
                     ? this.getSmartSweepingColor(props)
                     : this.layerManager.getStreetSweepingColor(props);
             });
-            return;
-        }
-
-        // Get day buckets metadata if available
-        const layerData = this.layerManager.getLayerData('streetSweeping');
-        const dayBuckets = layerData?._dayBuckets;
-
-        if (this.currentMode === 'simple' && dayBuckets) {
-            // Optimized path: use day buckets to assign colors in bulk
-            this._refreshWithDayBuckets(layer, dayBuckets);
-        } else {
-            // Standard path: iterate all features
-            layer.eachLayer((sublayer) => {
-                const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
-                sublayer.setStyle(style);
-            });
         }
 
         const elapsed = (performance.now() - startTime).toFixed(1);
         console.log(`Street sweeping colors refreshed in ${elapsed}ms (${this.currentMode} mode)`);
-    }
-
-    /**
-     * Refresh colors using day buckets for efficient bulk assignment
-     * Features are stored in order matching the bucket ranges
-     *
-     * Optimization: For 5 of 7 days (not today or tomorrow), we skip
-     * per-feature color calculation entirely and apply green directly.
-     * This reduces color calculation from ~38K features to ~11K (today + tomorrow).
-     *
-     * Holiday handling:
-     *   - Day bucket "7" contains Holiday schedules
-     *   - On holidays: bucket 7 needs time check, regular today/tomorrow buckets are green
-     *   - On non-holidays: bucket 7 is green (inactive)
-     *
-     * @param {L.LayerGroup} layer Leaflet layer group
-     * @param {Object} dayBuckets Day bucket metadata with start/end indices
-     */
-    _refreshWithDayBuckets(layer, dayBuckets) {
-        const currentDayKey = String(this._cachedDayIndex);
-        const tomorrowDayKey = String(this._cachedTomorrowIndex);
-        const todayIsHoliday = this._cachedTodayIsHoliday ?? false;
-        const tomorrowIsHoliday = this._cachedTomorrowIsHoliday ?? false;
-
-        // Pre-fetch pooled styles for bulk assignment (no allocation during loop)
-        const greenStyle = this.layerManager.getPooledSweepingStyle('#81c784');
-        const yellowStyle = this.layerManager.getPooledSweepingStyle('#ffff00');
-        const grayStyle = this.layerManager.getPooledSweepingStyle('#808080');
-
-        // Convert layer to array for indexed access
-        const sublayers = [];
-        layer.eachLayer(sublayer => sublayers.push(sublayer));
-
-        let todayCount = 0, bulkCount = 0;
-
-        // Process each day bucket
-        for (const [dayKey, range] of Object.entries(dayBuckets)) {
-            const { start, end } = range;
-
-            // Determine color strategy for this bucket
-            let needsTimeCheck = false;
-            let bulkStyle = greenStyle;
-
-            if (dayKey === '7') {
-                // Holiday bucket: only active on holidays
-                if (todayIsHoliday) {
-                    needsTimeCheck = true;  // Per-feature time check
-                } else if (tomorrowIsHoliday) {
-                    bulkStyle = yellowStyle;  // Holiday cleaning tomorrow
-                }
-                // Otherwise: green (no holiday today/tomorrow)
-            } else if (dayKey === currentDayKey) {
-                if (todayIsHoliday) {
-                    bulkStyle = greenStyle;  // Holiday today, regular cleaning suspended
-                } else {
-                    needsTimeCheck = true;  // Normal today: per-feature time check
-                }
-            } else if (dayKey === tomorrowDayKey) {
-                if (tomorrowIsHoliday) {
-                    bulkStyle = greenStyle;  // Holiday tomorrow, regular cleaning suspended
-                } else {
-                    bulkStyle = yellowStyle;  // Normal tomorrow warning
-                }
-            } else if (dayKey === 'n') {
-                bulkStyle = grayStyle;  // No day info
-            }
-            // All other days: green (default)
-
-            if (needsTimeCheck) {
-                // Per-feature time check needed
-                for (let i = start; i < end && i < sublayers.length; i++) {
-                    const sublayer = sublayers[i];
-                    if (!sublayer?.feature) continue;
-                    const style = this.layerManager.getFeatureStyle('streetSweeping', sublayer.feature);
-                    sublayer.setStyle(style);
-                    todayCount++;
-                }
-            } else {
-                // Bulk assign without per-feature calculation
-                for (let i = start; i < end && i < sublayers.length; i++) {
-                    const sublayer = sublayers[i];
-                    if (!sublayer?.feature) continue;
-                    sublayer.setStyle(bulkStyle);
-                    bulkCount++;
-                }
-            }
-        }
-
-        console.log(`  Day bucket refresh: ${todayCount} features with time check, ${bulkCount} bulk-assigned`);
     }
 
     /**
@@ -1068,12 +957,6 @@ export class SmartViewController {
 
         // Always start in simple mode (never persist view mode)
         this.currentMode = 'simple';
-
-        // Hide old separate control panel if it exists (legacy compatibility)
-        const oldControlPanel = document.querySelector('.control-panel');
-        if (oldControlPanel) {
-            oldControlPanel.style.display = 'none';
-        }
 
         // Detailed layers section is already hidden via .hidden class in simple mode
         // (set in HTML template)

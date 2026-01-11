@@ -464,21 +464,13 @@ export class UIController {
             duration: 0.5
         });
 
-        // Add temporary marker
+        // Remove previous search marker
         if (this.searchMarker) {
-            this.map.removeLayer(this.searchMarker);
+            this.searchMarker.remove();
         }
 
-        this.searchMarker = L.marker([lat, lng], {
-            icon: L.divIcon({
-                className: 'search-marker',
-                html: '<div style="width: 30px; height: 30px; background: #f44336; border: 3px solid white; border-radius: 50%; box-shadow: 0 2px 8px rgba(0,0,0,0.3);"></div>',
-                iconSize: [36, 36],
-                iconAnchor: [18, 18]
-            })
-        }).addTo(this.map);
-
-        // Add popup
+        // Add search marker and show popup
+        this.searchMarker = this.map.addSearchMarker(lat, lng);
         this.searchMarker.bindPopup(result.display_name).openPopup();
 
         // Hide search results
@@ -537,25 +529,21 @@ export class UIController {
 
     /**
      * Show a popup with feature information
-     * @param {Object} feature GeoJSON feature
-     * @param {L.LatLng} latlng Location to show popup
+     * @param {Object} feature Feature object
+     * @param {Object|Array} latlng Location to show popup {lat, lng} or [lat, lng]
      */
     showPopup(feature, latlng) {
         const content = this.createPopupContent(feature);
-
-        L.popup()
-            .setLatLng(latlng)
-            .setContent(content)
-            .openOn(this.map);
+        this.map.showPopup(latlng, content);
     }
 
     /**
      * Create popup HTML content from feature properties
-     * @param {Object} feature GeoJSON feature
+     * @param {Object} feature Feature object
      * @returns {string} HTML content
      */
     createPopupContent(feature) {
-        const props = feature.properties;
+        const props = feature.props || feature;
 
         // TODO: Create appropriate popup content based on feature type
         return `
@@ -638,11 +626,11 @@ export class UIController {
     /**
      * Generate filters for parking regulations
      * @param {HTMLElement} container Container element
-     * @param {Object} layerData GeoJSON data
+     * @param {Object} layerData Layer data
      */
     generateRPPFilters(container, layerData) {
-        // Extract unique RPP zones
-        const zones = extractUniqueValues(layerData, 'properties.rpp_zone')
+        // Extract unique RPP zones (z property)
+        const zones = extractUniqueValues(layerData, 'z')
             .filter(z => z && z.trim() !== '');
 
         if (zones.length > 0) {
@@ -672,7 +660,7 @@ export class UIController {
     /**
      * Generate filters for street sweeping
      * @param {HTMLElement} container Container element
-     * @param {Object} layerData GeoJSON data
+     * @param {Object} layerData Layer data
      */
     generateSweepingFilters(container, layerData) {
         // Filters are now inline in the layer toggle (see day-filter-dropdown in HTML)
@@ -682,26 +670,26 @@ export class UIController {
     /**
      * Generate filters for parking meters
      * @param {HTMLElement} container Container element
-     * @param {Object} layerData GeoJSON data
+     * @param {Object} layerData Layer data
      */
     generateMeterFilters(container, layerData) {
-        // Extract unique cap colors
-        const colors = extractUniqueValues(layerData, 'properties.cap_color')
-            .filter(c => c && c.trim() !== '');
+        // Meter type filter (mt property)
+        const meterTypes = extractUniqueValues(layerData, 'mt')
+            .filter(t => t && t.trim() !== '');
 
-        if (colors.length > 0) {
+        if (meterTypes.length > 0) {
             const select = document.createElement('select');
-            select.id = 'filter-meter-color';
+            select.id = 'filter-meter-type';
 
             const defaultOption = document.createElement('option');
             defaultOption.value = '';
-            defaultOption.textContent = 'All colors';
+            defaultOption.textContent = 'All types';
             select.appendChild(defaultOption);
 
-            colors.forEach(color => {
+            meterTypes.forEach(type => {
                 const option = document.createElement('option');
-                option.value = color;
-                option.textContent = color;
+                option.value = type;
+                option.textContent = type;
                 select.appendChild(option);
             });
 
@@ -710,7 +698,7 @@ export class UIController {
             });
 
             const label = document.createElement('label');
-            label.textContent = 'Cap Color:';
+            label.textContent = 'Meter Type:';
             label.appendChild(select);
             container.appendChild(label);
         }

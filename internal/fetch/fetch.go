@@ -2,6 +2,7 @@
 package fetch
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,6 +20,9 @@ const (
 	// SFMTA ArcGIS endpoints
 	ParkingRegulationsURL = "https://services.sfmta.com/arcgis/rest/services/Parking/parkingregulations_timelimited/MapServer/0/query?where=1=1&outFields=OBJECTID,RPPAREA1,RPPAREA2,RPPAREA3,REGULATION,DAYS,HOURS,HRLIMIT,FROM_TIME,TO_TIME,EXCEPTIONS&f=geojson&resultRecordCount=10000"
 	BlueZonesURL          = "https://services.sfmta.com/arcgis/rest/services/Parking/parking/MapServer/1/query?where=1=1&outFields=*&f=geojson&resultRecordCount=5000"
+
+	// Overpass API for OSM road data (SF bounding box)
+	OverpassURL = "https://overpass-api.de/api/interpreter"
 )
 
 // GeoJSON types
@@ -46,6 +50,23 @@ type ParkingMeter struct {
 	MeterType       string `json:"meter_type"`
 	Longitude       string `json:"longitude"`
 	Latitude        string `json:"latitude"`
+}
+
+// OSM Overpass response types
+type OverpassResponse struct {
+	Elements []OSMElement `json:"elements"`
+}
+
+type OSMElement struct {
+	Type     string            `json:"type"`
+	ID       int64             `json:"id"`
+	Tags     map[string]string `json:"tags,omitempty"`
+	Geometry []OSMNode         `json:"geometry,omitempty"` // For ways with out geom
+}
+
+type OSMNode struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
 }
 
 // FetchResults holds all fetched data
@@ -192,4 +213,48 @@ func (f *Fetcher) fetchParkingMeters(url string) ([]ParkingMeter, error) {
 	}
 
 	return meters, nil
+}
+
+// FetchOSMBasemap fetches basemap data from OpenStreetMap via Overpass API
+// Includes roads, parks, water bodies, and coastlines
+func (f *Fetcher) FetchOSMBasemap() (*OverpassResponse, error) {
+	// Overpass query for SF basemap features
+	// - Roads: major road types (no service roads, footways, cycleways)
+	// - Parks: leisure=park, landuse=recreation_ground
+	// - Water: natural=water, natural=bay, waterway=riverbank
+	// - Coastline: natural=coastline
+	query := `[out:json][bbox:37.70,-122.53,37.84,-122.35];
+(
+  way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|residential|unclassified|living_street)$"];
+  way["leisure"="park"];
+  way["landuse"="recreation_ground"];
+  relation["leisure"="park"];
+  way["natural"~"^(water|bay|coastline)$"];
+  relation["natural"="water"];
+  way["waterway"="riverbank"];
+);
+out geom;`
+
+	resp, err := f.client.Post(OverpassURL, "text/plain", bytes.NewBufferString(query))
+	if err != nil {
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("HTTP %d: %s - %s", resp.StatusCode, resp.Status, string(body))
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	var result OverpassResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse Overpass response: %w", err)
+	}
+
+	return &result, nil
 }

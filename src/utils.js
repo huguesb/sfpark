@@ -31,32 +31,6 @@ export function formatTime(date) {
 }
 
 /**
- * Convert parking meters JSON data to GeoJSON format
- * @param {Array} metersData Array of meter objects
- * @returns {Object} GeoJSON FeatureCollection
- */
-export function metersToGeoJSON(metersData) {
-    const features = metersData
-        .filter(meter => meter.latitude && meter.longitude)
-        .map(meter => ({
-            type: 'Feature',
-            geometry: {
-                type: 'Point',
-                coordinates: [
-                    parseFloat(meter.longitude),
-                    parseFloat(meter.latitude)
-                ]
-            },
-            properties: { ...meter }
-        }));
-
-    return {
-        type: 'FeatureCollection',
-        features
-    };
-}
-
-/**
  * Build Nominatim geocoding URL
  * @param {string} query Search query
  * @returns {string} Geocoding URL
@@ -93,19 +67,19 @@ export function debounce(func, wait) {
 }
 
 /**
- * Extract unique values from GeoJSON features
- * @param {Object} geojson GeoJSON FeatureCollection
- * @param {string} propertyPath Path to property (e.g., 'zone' or 'properties.zone')
+ * Extract unique values from layer features
+ * @param {Object} data Layer data with features array
+ * @param {string} propertyPath Path to property (e.g., 'z' or 'props.zone')
  * @returns {Array} Array of unique values
  */
-export function extractUniqueValues(geojson, propertyPath) {
+export function extractUniqueValues(data, propertyPath) {
     const values = new Set();
 
-    if (!geojson || !geojson.features) {
+    if (!data || !data.features) {
         return [];
     }
 
-    geojson.features.forEach(feature => {
+    data.features.forEach(feature => {
         const value = getNestedProperty(feature, propertyPath);
         if (value !== undefined && value !== null) {
             values.add(value);

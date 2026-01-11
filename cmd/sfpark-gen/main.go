@@ -30,9 +30,8 @@ import (
 
 // SlimOutput is the top-level structure for the slim format.
 type SlimOutput struct {
-	Version     int                    `json:"v"`
-	GeneratedAt string                 `json:"t"`
-	Layers      map[string]interface{} `json:"l"`
+	Version int                    `json:"v"`
+	Layers  map[string]interface{} `json:"l"`
 }
 
 func main() {
@@ -40,6 +39,7 @@ func main() {
 	outputBase := flag.String("output", "data", "Output file base path (without extension)")
 	pretty := flag.Bool("pretty", false, "Pretty-print JSON output")
 	timeout := flag.Duration("timeout", 60*time.Second, "HTTP request timeout")
+	basemap := flag.Bool("basemap", false, "Also fetch OSM basemap data (slower, update monthly)")
 	flag.Parse()
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
@@ -57,8 +57,6 @@ func main() {
 		log.Fatalf("Failed to fetch data: %v", err)
 	}
 
-	generatedAt := time.Now().UTC().Format(time.RFC3339)
-
 	// Process to slim format
 	log.Println("Processing data (slim format)...")
 	slimLayers := make(map[string]interface{})
@@ -75,26 +73,16 @@ func main() {
 		}
 	}
 
-	// Process street sweeping (day-bucketed format for fast client-side processing)
+	// Process street sweeping (merged format with schedules array + day index)
+	// Segments with identical coordinates are merged into single features
 	// Pass RPP zones to tag segments with zone info
 	if results.StreetSweeping != nil {
-		byDay, err := process.ProcessStreetSweepingByDay(results.StreetSweeping, rppZones)
+		merged, err := process.ProcessStreetSweepingMerged(results.StreetSweeping, rppZones)
 		if err != nil {
 			log.Printf("Warning: Failed to process street sweeping: %v", err)
 		} else {
-			slimLayers["sw"] = byDay
-			// Count total features across all buckets
-			totalFeatures := 0
-			for day, features := range byDay {
-				if day != "n" { // Skip "no day" bucket in day breakdown
-					log.Printf("    Day %s: %d features", day, len(features))
-				}
-				totalFeatures += len(features)
-			}
-			if noDay := byDay["n"]; len(noDay) > 0 {
-				log.Printf("    No day: %d features", len(noDay))
-			}
-			log.Printf("  streetSweeping: %d total features (bucketed by day)", totalFeatures)
+			slimLayers["sw"] = merged
+			log.Printf("  streetSweeping: %d merged segments", len(merged.F))
 		}
 	}
 
@@ -132,10 +120,10 @@ func main() {
 	}
 
 	// Write slim format
+	// Version 3: merged street segments with schedules array + day index
 	slimOutput := SlimOutput{
-		Version:     1,
-		GeneratedAt: generatedAt,
-		Layers:      slimLayers,
+		Version: 3,
+		Layers:  slimLayers,
 	}
 	slimPath := *outputBase + ".json"
 	slimSize, slimGzSize, err := writeJSONGzip(slimPath, slimOutput, *pretty)
@@ -143,6 +131,39 @@ func main() {
 		log.Fatalf("Failed to write slim format: %v", err)
 	}
 	log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB)", slimPath, slimSize, slimGzSize)
+
+	// Optionally fetch and write basemap (OSM roads, parks, water)
+	if *basemap {
+		log.Println("Fetching OSM basemap data...")
+		osmData, err := fetcher.FetchOSMBasemap()
+		if err != nil {
+			log.Printf("Warning: Failed to fetch OSM basemap: %v", err)
+		} else {
+			log.Printf("  Fetched %d OSM elements", len(osmData.Elements))
+
+			roads, parks, water, err := process.ProcessOSMBasemap(osmData)
+			if err != nil {
+				log.Printf("Warning: Failed to process OSM basemap: %v", err)
+			} else {
+				// Version 2: base64-encoded binary coords instead of JSON arrays
+				basemapOutput := process.BasemapOutput{
+					Version:     2,
+					Roads:       roads,
+					Parks:       parks,
+					Water:       water,
+				}
+
+				basemapPath := *outputBase + "-basemap.json"
+				bmSize, bmGzSize, err := writeJSONGzip(basemapPath, basemapOutput, *pretty)
+				if err != nil {
+					log.Printf("Warning: Failed to write basemap: %v", err)
+				} else {
+					log.Printf("  Basemap: %d roads, %d parks, %d water features", len(roads), len(parks), len(water))
+					log.Printf("  Output: %s (%.1f KB, gzip: %.1f KB)", basemapPath, bmSize, bmGzSize)
+				}
+			}
+		}
+	}
 
 	elapsed := time.Since(startTime)
 	log.Printf("Success! Generated in %v", elapsed)

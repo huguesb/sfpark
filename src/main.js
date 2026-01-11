@@ -3,10 +3,10 @@
  * Initializes the map, geolocation, data loading, and UI components
  */
 
-import { initializeMap } from './map.js';
-import { GeolocationController } from './geolocation.js';
+import { SFParkMapAdapter } from './map/SFParkMapAdapter.js';
+import { CustomGeolocationController } from './map/CustomGeolocationController.js';
+import { CustomLayerManager } from './map/CustomLayerManager.js';
 import { DataLoader } from './dataLoader.js';
-import { LayerManager } from './layers.js';
 import { UIController } from './ui.js';
 import { SmartViewController } from './smartView.js';
 
@@ -28,15 +28,22 @@ async function init() {
         console.log('Initializing SF Park application...');
 
         // Initialize map
-        app.map = initializeMap();
+        const container = document.getElementById('map');
+        app.map = new SFParkMapAdapter(container, {
+            center: { lat: 37.7749, lng: -122.4194 },
+            zoom: 13
+        });
         console.log('Map initialized');
 
         // Initialize data loader
         app.dataLoader = new DataLoader();
         console.log('Data loader initialized');
 
-        // Initialize geolocation (try non-blocking GPS centering)
-        app.geolocation = new GeolocationController(app.map);
+        // Initialize geolocation and layer manager
+        app.geolocation = new CustomGeolocationController(app.map);
+        app.layerManager = new CustomLayerManager(app.map, app.dataLoader);
+        console.log('Geolocation and layer manager initialized');
+
         // Non-blocking GPS request - will center if available, fail silently if not
         app.geolocation.requestLocation().then(coords => {
             if (coords) {
@@ -45,10 +52,6 @@ async function init() {
                 console.log('GPS not available, using default SF center');
             }
         });
-
-        // Initialize layer manager
-        app.layerManager = new LayerManager(app.map, app.dataLoader);
-        console.log('Layer manager initialized');
 
         // Initialize UI controller
         app.uiController = new UIController(
@@ -70,7 +73,7 @@ async function init() {
         // Re-initialize layer toggles now that SmartViewController has created the checkboxes
         app.uiController.initializeLayerToggles();
         app.uiController.initializeDayFilterDropdown();
-        console.log('Layer toggles reinitialized');
+        console.log('Layer toggles initialized');
 
         // Start prefetching data in background (non-blocking)
         // Pass callback to enable checkboxes as data loads
