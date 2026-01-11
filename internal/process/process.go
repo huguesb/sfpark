@@ -247,7 +247,11 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 	// Track insertion order for stable output
 	var orderedKeys []string
 
+	// Validation stats
 	rppTagged := 0
+	skippedNoDay := 0
+	skippedNoTime := 0
+	skippedBadCoords := 0
 
 	for _, f := range input.Features {
 		// Parse weekday to dayIndex
@@ -267,6 +271,7 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 
 		// Skip features with no valid day (can't create schedule)
 		if dayIdx < 0 {
+			skippedNoDay++
 			continue
 		}
 
@@ -281,6 +286,7 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 
 		// Skip if no valid times
 		if startMin < 0 || endMin < 0 {
+			skippedNoTime++
 			continue
 		}
 
@@ -301,6 +307,7 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 		// Coordinates with reduced precision
 		coords := reduceLineStringCoords(f.Geometry.Coordinates)
 		if coords == nil || len(coords) < 2 {
+			skippedBadCoords++
 			continue
 		}
 
@@ -389,6 +396,13 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 		len(input.Features), len(features), multiDay)
 	fmt.Printf("    Schedules: %d total across %d segments\n", totalSchedules, len(features))
 
+	// Log skipped features if any
+	totalSkipped := skippedNoDay + skippedNoTime + skippedBadCoords
+	if totalSkipped > 0 {
+		fmt.Printf("    Skipped: %d features (no day: %d, no time: %d, bad coords: %d)\n",
+			totalSkipped, skippedNoDay, skippedNoTime, skippedBadCoords)
+	}
+
 	if len(rppZones) > 0 {
 		fmt.Printf("    Tagged %d segments with RPP zone info\n", rppTagged)
 	}
@@ -409,10 +423,19 @@ func ProcessParkingMetersSlim(input []fetch.ParkingMeter) (*ProcessedLayer, erro
 		Features: make([]SlimFeature, 0, len(input)),
 	}
 
+	skippedBadCoords := 0
+
 	for _, m := range input {
 		lng, err1 := strconv.ParseFloat(m.Longitude, 64)
 		lat, err2 := strconv.ParseFloat(m.Latitude, 64)
 		if err1 != nil || err2 != nil {
+			skippedBadCoords++
+			continue
+		}
+
+		// Validate coordinates are in SF area (roughly)
+		if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
+			skippedBadCoords++
 			continue
 		}
 
@@ -432,6 +455,10 @@ func ProcessParkingMetersSlim(input []fetch.ParkingMeter) (*ProcessedLayer, erro
 		output.Features = append(output.Features, sf)
 	}
 
+	if skippedBadCoords > 0 {
+		fmt.Printf("    Skipped %d parking meters with invalid/out-of-bounds coordinates\n", skippedBadCoords)
+	}
+
 	return output, nil
 }
 
@@ -445,7 +472,29 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 		Features: make([]SlimFeature, 0, len(input.Features)),
 	}
 
+	skippedBadCoords := 0
+
 	for _, f := range input.Features {
+		// Point coordinates - convert to world coords and encode as base64
+		coords, ok := f.Geometry.Coordinates.([]interface{})
+		if !ok || len(coords) < 2 {
+			skippedBadCoords++
+			continue
+		}
+
+		lng, lngOk := toFloat64Safe(coords[0])
+		lat, latOk := toFloat64Safe(coords[1])
+		if !lngOk || !latOk {
+			skippedBadCoords++
+			continue
+		}
+
+		// Validate coordinates are in SF area (roughly)
+		if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
+			skippedBadCoords++
+			continue
+		}
+
 		sf := SlimFeature{
 			G: "P", // Point
 		}
@@ -464,15 +513,14 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 			sf.Sl = &l
 		}
 
-		// Point coordinates - convert to world coords and encode as base64
-		if coords, ok := f.Geometry.Coordinates.([]interface{}); ok && len(coords) >= 2 {
-			lng := toFloat64(coords[0])
-			lat := toFloat64(coords[1])
-			x, y := latLngToWorld(lat, lng)
-			sf.C = encodePoint(x, y)
-		}
+		x, y := latLngToWorld(lat, lng)
+		sf.C = encodePoint(x, y)
 
 		output.Features = append(output.Features, sf)
+	}
+
+	if skippedBadCoords > 0 {
+		fmt.Printf("    Skipped %d blue zones with invalid/out-of-bounds coordinates\n", skippedBadCoords)
 	}
 
 	return output, nil
@@ -487,6 +535,8 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 
 	// Group by zone and collect points
 	zones := make(map[string]*ZoneData)
+	skippedBadCoords := 0
+	invalidHrLimits := 0
 
 	for _, f := range input.Features {
 		props := f.Properties
@@ -502,9 +552,14 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 
 		for _, zone := range featureZones {
 			if _, ok := zones[zone]; !ok {
-				hrLimit := 2
+				hrLimit := 2 // Default
 				if hl, ok := props["HRLIMIT"].(float64); ok {
 					hrLimit = int(hl)
+					// Validate hour limit is reasonable (1-8 hours typical)
+					if hrLimit < 1 || hrLimit > 24 {
+						invalidHrLimits++
+						hrLimit = 2 // Reset to default
+					}
 				}
 				zones[zone] = &ZoneData{
 					Points: make([]Point, 0),
@@ -520,8 +575,17 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 				if coords, ok := f.Geometry.Coordinates.([]interface{}); ok {
 					for _, c := range coords {
 						if pt, ok := c.([]interface{}); ok && len(pt) >= 2 {
-							lng := toFloat64(pt[0])
-							lat := toFloat64(pt[1])
+							lng, lngOk := toFloat64Safe(pt[0])
+							lat, latOk := toFloat64Safe(pt[1])
+							if !lngOk || !latOk {
+								skippedBadCoords++
+								continue
+							}
+							// Validate coordinates are in SF area
+							if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
+								skippedBadCoords++
+								continue
+							}
 							zd.Points = append(zd.Points, Point{Lng: lng, Lat: lat})
 						}
 					}
@@ -532,9 +596,11 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 
 	// Build convex hulls
 	result := make([]RPPZone, 0, len(zones))
+	zonesWithFewPoints := 0
 	for _, zd := range zones {
 		hull := convexHull(zd.Points)
 		if len(hull) < 3 {
+			zonesWithFewPoints++
 			continue
 		}
 		result = append(result, RPPZone{
@@ -542,6 +608,17 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 			HrLimit: zd.Props["hrLimit"].(int),
 			Hull:    hull,
 		})
+	}
+
+	// Log validation issues if any
+	if skippedBadCoords > 0 {
+		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", skippedBadCoords)
+	}
+	if invalidHrLimits > 0 {
+		fmt.Printf("    Reset %d invalid hour limits to default (2)\n", invalidHrLimits)
+	}
+	if zonesWithFewPoints > 0 {
+		fmt.Printf("    Skipped %d zones with insufficient points for hull\n", zonesWithFewPoints)
 	}
 
 	return result, nil
@@ -555,6 +632,7 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 
 	// Group by zone and compute convex hulls (same logic as before)
 	zones := make(map[string]*ZoneData)
+	skippedBadCoords := 0
 
 	for _, f := range input.Features {
 		props := f.Properties
@@ -570,9 +648,13 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 
 		for _, zone := range featureZones {
 			if _, ok := zones[zone]; !ok {
-				hrLimit := 2
+				hrLimit := 2 // Default
 				if hl, ok := props["HRLIMIT"].(float64); ok {
 					hrLimit = int(hl)
+					// Validate hour limit
+					if hrLimit < 1 || hrLimit > 24 {
+						hrLimit = 2
+					}
 				}
 				zones[zone] = &ZoneData{
 					Points: make([]Point, 0),
@@ -588,8 +670,17 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 				if coords, ok := f.Geometry.Coordinates.([]interface{}); ok {
 					for _, c := range coords {
 						if pt, ok := c.([]interface{}); ok && len(pt) >= 2 {
-							lng := toFloat64(pt[0])
-							lat := toFloat64(pt[1])
+							lng, lngOk := toFloat64Safe(pt[0])
+							lat, latOk := toFloat64Safe(pt[1])
+							if !lngOk || !latOk {
+								skippedBadCoords++
+								continue
+							}
+							// Validate SF area bounds
+							if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
+								skippedBadCoords++
+								continue
+							}
 							zd.Points = append(zd.Points, Point{Lng: lng, Lat: lat})
 						}
 					}
@@ -627,6 +718,10 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 		}
 
 		output.Features = append(output.Features, sf)
+	}
+
+	if skippedBadCoords > 0 {
+		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", skippedBadCoords)
 	}
 
 	return output, nil
@@ -799,22 +894,29 @@ func encodePolygonRing(ring [][]float64) string {
 }
 
 // toFloat64 converts interface{} to float64
-func toFloat64(v interface{}) float64 {
+// Returns (value, ok) where ok is false if conversion failed
+func toFloat64Safe(v interface{}) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
-		return n
+		return n, true
 	case float32:
-		return float64(n)
+		return float64(n), true
 	case int:
-		return float64(n)
+		return float64(n), true
 	case int64:
-		return float64(n)
+		return float64(n), true
 	case string:
-		f, _ := strconv.ParseFloat(n, 64)
-		return f
+		f, err := strconv.ParseFloat(n, 64)
+		return f, err == nil
 	default:
-		return 0
+		return 0, false
 	}
+}
+
+// toFloat64 converts interface{} to float64 (legacy, returns 0 on failure)
+func toFloat64(v interface{}) float64 {
+	f, _ := toFloat64Safe(v)
+	return f
 }
 
 // BasemapFeature is a slim feature for the basemap layer

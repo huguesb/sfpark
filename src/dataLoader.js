@@ -1,24 +1,16 @@
 /**
- * Data loader with dual caching (memory + localStorage)
- * Fetches pre-processed parking data from the proxy server.
+ * Data loader for SF Park parking data
  *
- * The proxy serves a single JSON file with all layers pre-processed:
+ * Loads a single pre-processed JSON file containing all layers:
  * - Times pre-parsed to integers (no regex needed)
- * - Coordinates reduced to 6 decimal places
+ * - Coordinates encoded as base64 Float64 for efficient transfer
  * - RPP zones aggregated to convex hull polygons
  *
- * See docs/DATA_FORMAT.md for the full specification.
+ * See CLAUDE.md for data format details.
  */
 
 export class DataLoader {
     constructor() {
-        this.memoryCache = new Map();
-        this.CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours
-        this.STORAGE_PREFIX = 'sfpark_';
-        this.CACHE_VERSION = 'v11'; // Increment to invalidate old cache (v11 = binary coords)
-        this.MAX_RETRIES = 3;
-        this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
-
         // Expected data format versions (must match server-side)
         // Version 3: merged street segments with schedules array + day index
         this.EXPECTED_DATA_VERSION = 3;
@@ -26,16 +18,51 @@ export class DataLoader {
 
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses
-        // Host-relative URLs allow main/staging switch
         this.PROXY_URL = '/sfpark/data.json';
         this.BASEMAP_URL = '/sfpark/data-basemap.json';
 
-        // Cached pre-processed data (all layers in one object)
+        // Retry settings
+        this.MAX_RETRIES = 3;
+        this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
+
+        // Cached data (memory only - browser handles HTTP caching via ETag)
         this.preprocessedData = null;
         this.basemapData = null;
+        this._decodedLayers = new Map(); // Cache decoded layer data
 
-        // Clear old version caches on init
-        this.clearOldVersionCaches();
+        // In-flight request promises (prevents duplicate concurrent fetches)
+        this._dataFetchInProgress = null;
+        this._basemapFetchInProgress = null;
+
+        // Track load errors for UI feedback
+        this._dataLoadError = null;
+        this._basemapLoadError = null;
+
+        // Clean up any old localStorage cache from previous versions
+        this.clearLegacyCache();
+    }
+
+    /**
+     * Clear legacy localStorage cache entries from older code versions.
+     * The app no longer uses localStorage, but old entries may exist.
+     */
+    clearLegacyCache() {
+        try {
+            const keysToRemove = [];
+            for (let i = 0; i < localStorage.length; i++) {
+                const key = localStorage.key(i);
+                if (key && key.startsWith('sfpark_')) {
+                    keysToRemove.push(key);
+                }
+            }
+            if (keysToRemove.length > 0) {
+                console.log(`Clearing ${keysToRemove.length} legacy cache entries...`);
+                keysToRemove.forEach(key => localStorage.removeItem(key));
+            }
+        } catch (error) {
+            // localStorage may be unavailable in some contexts
+            console.warn('Could not clear legacy cache:', error.message);
+        }
     }
 
     /**
@@ -52,126 +79,26 @@ export class DataLoader {
      * @returns {Float64Array} Flat array of [x,y,x,y,...] coordinates
      */
     decodeCoords(base64) {
-        // Decode base64 to binary
+        // Decode base64 to binary string
         const binary = atob(base64);
+
+        // Convert to byte array
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) {
             bytes[i] = binary.charCodeAt(i);
         }
 
-        // Create Float64Array view over the buffer
-        // Note: We need to copy because the original buffer may not be aligned
-        const floats = new Float64Array(bytes.length / 8);
-        const view = new DataView(bytes.buffer);
-        for (let i = 0; i < floats.length; i++) {
-            floats[i] = view.getFloat64(i * 8, true); // true = little-endian
-        }
-
-        return floats;
+        // Direct Float64Array view (little-endian, which all modern devices are)
+        return new Float64Array(bytes.buffer);
     }
 
     /**
-     * Decode base64-encoded single point to [x, y]
+     * Decode base64-encoded single point to Float64Array([x, y])
      * @param {string} base64 Base64-encoded point
      * @returns {Float64Array} [x, y] as Float64Array(2)
      */
     decodePoint(base64) {
-        return this.decodeCoords(base64); // Returns Float64Array([x, y])
-    }
-
-    /**
-     * Fetch data with caching and fallback
-     * @param {string} key Cache key
-     * @param {string} url API endpoint URL
-     * @returns {Promise<Object>} Fetched or cached data
-     */
-    async fetchWithCache(key, url) {
-        // Skip localStorage for large datasets (parkingRegulations is ~6MB)
-        const skipLocalStorage = key === 'parkingRegulations';
-
-        // 1. Check memory cache
-        const memoryData = this.getFromMemoryCache(key);
-        if (memoryData && !this.isExpired(memoryData.timestamp)) {
-            console.log(`Using memory cache for ${key}`);
-            return memoryData.data;
-        }
-
-        // 2. Check localStorage cache (skip for large datasets)
-        let storageData = null;
-        if (!skipLocalStorage) {
-            storageData = this.loadFromStorage(key);
-            if (storageData && !this.isExpired(storageData.timestamp)) {
-                console.log(`Using localStorage cache for ${key}`);
-                // Also store in memory for faster access
-                this.saveToMemoryCache(key, storageData.data, storageData.timestamp);
-                return storageData.data;
-            }
-        }
-
-        // 3. Fetch from network
-        try {
-            console.log(`Fetching ${key} from network...`);
-            const data = await this.fetchWithRetry(url);
-
-            // 4. Store in both caches (or memory only for large datasets)
-            const timestamp = Date.now();
-            this.saveToMemoryCache(key, data, timestamp);
-
-            if (!skipLocalStorage) {
-                this.saveToStorage(key, data, timestamp);
-            } else {
-                console.log(`Skipping localStorage for ${key} (too large, memory only)`);
-            }
-
-            return data;
-
-        } catch (error) {
-            console.error(`Failed to fetch ${key}:`, error);
-
-            // 5. Try to use stale cache as fallback
-            if (storageData) {
-                console.warn(`Using stale localStorage cache for ${key}`);
-                this.showStaleDataWarning();
-                return { ...storageData.data, isStale: true };
-            }
-
-            throw new Error(`Failed to load ${key} data: ${error.message}`);
-        }
-    }
-
-    /**
-     * Fetch with retry logic and exponential backoff
-     * @param {string} url URL to fetch
-     * @returns {Promise<Object>} Fetched data
-     */
-    async fetchWithRetry(url) {
-        let lastError;
-
-        for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
-            try {
-                const response = await this.fetchWithTimeout(url, 15000);
-
-                if (!response.ok) {
-                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-                }
-
-                const data = await response.json();
-                return data;
-
-            } catch (error) {
-                lastError = error;
-                console.warn(`Fetch attempt ${attempt + 1} failed:`, error.message);
-
-                // Wait before retrying (exponential backoff)
-                if (attempt < this.MAX_RETRIES - 1) {
-                    const delay = this.RETRY_DELAY * Math.pow(2, attempt);
-                    console.log(`Retrying in ${delay}ms...`);
-                    await this.sleep(delay);
-                }
-            }
-        }
-
-        throw lastError;
+        return this.decodeCoords(base64);
     }
 
     /**
@@ -192,169 +119,201 @@ export class DataLoader {
     }
 
     /**
-     * Get data from memory cache
-     * @param {string} key Cache key
-     * @returns {Object|null} Cached data or null
+     * Fetch with retry logic and exponential backoff
+     * @param {string} url URL to fetch
+     * @param {number} timeout Request timeout in ms
+     * @returns {Promise<Object>} Parsed JSON data
      */
-    getFromMemoryCache(key) {
-        return this.memoryCache.get(key) || null;
-    }
+    async fetchWithRetry(url, timeout = 15000) {
+        let lastError;
 
-    /**
-     * Save data to memory cache
-     * @param {string} key Cache key
-     * @param {Object} data Data to cache
-     * @param {number} timestamp Timestamp
-     */
-    saveToMemoryCache(key, data, timestamp) {
-        this.memoryCache.set(key, { data, timestamp });
-    }
+        for (let attempt = 0; attempt < this.MAX_RETRIES; attempt++) {
+            try {
+                const response = await this.fetchWithTimeout(url, timeout);
 
-    /**
-     * Get versioned cache key
-     * @param {string} key Base cache key
-     * @returns {string} Versioned cache key
-     */
-    getVersionedKey(key) {
-        return `${this.STORAGE_PREFIX}${this.CACHE_VERSION}_${key}`;
-    }
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
 
-    /**
-     * Load data from localStorage
-     * @param {string} key Cache key
-     * @returns {Object|null} Cached data or null
-     */
-    loadFromStorage(key) {
-        try {
-            const item = localStorage.getItem(this.getVersionedKey(key));
-            if (!item) return null;
+                return await response.json();
 
-            return JSON.parse(item);
-        } catch (error) {
-            console.error(`Failed to load from localStorage: ${error.message}`);
-            return null;
-        }
-    }
+            } catch (error) {
+                lastError = error;
+                const isLastAttempt = attempt >= this.MAX_RETRIES - 1;
 
-    /**
-     * Save data to localStorage
-     * @param {string} key Cache key
-     * @param {Object} data Data to cache
-     * @param {number} timestamp Timestamp
-     */
-    saveToStorage(key, data, timestamp) {
-        try {
-            // Data is already optimized from the proxy
-            const item = JSON.stringify({ data, timestamp });
-            localStorage.setItem(this.getVersionedKey(key), item);
-        } catch (error) {
-            if (error.name === 'QuotaExceededError') {
-                console.warn('localStorage quota exceeded, using memory cache only');
-                // Don't retry - just keep data in memory cache
-                // This gracefully degrades to memory-only cache
-            } else {
-                console.error('Failed to save to localStorage:', error);
-            }
-        }
-    }
+                if (error.name === 'AbortError') {
+                    console.warn(`Fetch attempt ${attempt + 1} timed out`);
+                } else {
+                    console.warn(`Fetch attempt ${attempt + 1} failed:`, error.message);
+                }
 
-    /**
-     * Check if cached data is expired
-     * @param {number} timestamp Cache timestamp
-     * @returns {boolean} True if expired
-     */
-    isExpired(timestamp) {
-        return Date.now() - timestamp > this.CACHE_DURATION;
-    }
-
-    /**
-     * Clear old version caches from localStorage
-     */
-    clearOldVersionCaches() {
-        const currentVersionPrefix = `${this.STORAGE_PREFIX}${this.CACHE_VERSION}_`;
-        const keysToRemove = [];
-
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            // Remove old sfpark_ keys that don't match current version
-            if (key && key.startsWith(this.STORAGE_PREFIX) && !key.startsWith(currentVersionPrefix)) {
-                keysToRemove.push(key);
-            }
-        }
-
-        if (keysToRemove.length > 0) {
-            console.log(`Clearing ${keysToRemove.length} old cache entries...`);
-            keysToRemove.forEach(key => localStorage.removeItem(key));
-        }
-    }
-
-    /**
-     * Clear oldest cache entry from localStorage
-     */
-    clearOldestCache() {
-        let oldestKey = null;
-        let oldestTime = Infinity;
-
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && key.startsWith(this.STORAGE_PREFIX)) {
-                try {
-                    const item = JSON.parse(localStorage.getItem(key));
-                    if (item.timestamp < oldestTime) {
-                        oldestTime = item.timestamp;
-                        oldestKey = key;
-                    }
-                } catch (error) {
-                    // Invalid item, remove it
-                    localStorage.removeItem(key);
+                // Wait before retrying (exponential backoff)
+                if (!isLastAttempt) {
+                    const delay = this.RETRY_DELAY * Math.pow(2, attempt);
+                    console.log(`Retrying in ${delay}ms...`);
+                    await this.sleep(delay);
                 }
             }
         }
 
-        if (oldestKey) {
-            console.log(`Removing oldest cache entry: ${oldestKey}`);
-            localStorage.removeItem(oldestKey);
+        throw lastError;
+    }
+
+    /**
+     * Sleep for specified milliseconds
+     * @param {number} ms Milliseconds to sleep
+     * @returns {Promise<void>}
+     */
+    sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    /**
+     * Fetch all pre-processed data from the server.
+     * Uses promise deduplication to prevent parallel fetches if called multiple times.
+     * @returns {Promise<Object>} Pre-processed data with all layers
+     * @throws {Error} On network failure or version mismatch
+     */
+    async fetchPreprocessedData() {
+        // Return cached if available
+        if (this.preprocessedData) {
+            return this.preprocessedData;
+        }
+
+        // If fetch is in progress, wait for it (prevents duplicate requests)
+        if (this._dataFetchInProgress) {
+            return this._dataFetchInProgress;
+        }
+
+        // Start fetch and store promise for concurrent callers
+        this._dataFetchInProgress = this._doFetchPreprocessedData();
+
+        try {
+            const data = await this._dataFetchInProgress;
+            this.preprocessedData = data;
+            this._dataLoadError = null;
+            return data;
+        } catch (error) {
+            this._dataLoadError = error;
+            throw error;
+        } finally {
+            this._dataFetchInProgress = null;
         }
     }
 
     /**
-     * Clear all cached data
+     * Internal: Actually perform the data fetch
      */
-    clearAllCache() {
-        // Clear memory cache
-        this.memoryCache.clear();
+    async _doFetchPreprocessedData() {
+        __PERF__ && console.time('⏱ data:total');
+        __PERF__ && console.time('⏱ data:fetch');
 
-        // Clear localStorage cache
-        const keysToRemove = [];
-        for (let i = 0; i < localStorage.length; i++) {
-            const key = localStorage.key(i);
-            if (key && key.startsWith(this.STORAGE_PREFIX)) {
-                keysToRemove.push(key);
-            }
+        const response = await this.fetchWithTimeout(this.PROXY_URL, 15000);
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
 
-        keysToRemove.forEach(key => localStorage.removeItem(key));
-        console.log(`Cleared ${keysToRemove.length} cache entries`);
+        __PERF__ && console.timeEnd('⏱ data:fetch');
+        __PERF__ && console.time('⏱ data:parse');
+
+        const data = await response.json();
+
+        __PERF__ && console.timeEnd('⏱ data:parse');
+
+        // Verify data format version matches expected
+        const serverVersion = data.v || data.version;
+        if (serverVersion !== this.EXPECTED_DATA_VERSION) {
+            const error = new Error(
+                `Data format version mismatch: server has v${serverVersion}, client expects v${this.EXPECTED_DATA_VERSION}. ` +
+                `Please refresh the page.`
+            );
+            error.isVersionMismatch = true;
+            this.showVersionMismatchWarning('data', serverVersion, this.EXPECTED_DATA_VERSION);
+            throw error;
+        }
+
+        __PERF__ && console.timeEnd('⏱ data:total');
+        return data;
     }
 
     /**
-     * Show stale data warning in UI
+     * Fetch basemap data (OSM roads, parks, water).
+     * Includes retry logic and proper error handling.
+     * @returns {Promise<Object>} Basemap data with decoded coordinates
+     * @throws {Error} On network failure or version mismatch
      */
-    showStaleDataWarning() {
-        const warning = document.getElementById('stale-data-warning');
-        if (warning) {
-            warning.classList.remove('hidden');
+    async fetchBasemap() {
+        // Return cached if available
+        if (this.basemapData) {
+            return this.basemapData;
+        }
+
+        // If fetch is in progress, wait for it
+        if (this._basemapFetchInProgress) {
+            return this._basemapFetchInProgress;
+        }
+
+        this._basemapFetchInProgress = this._doFetchBasemap();
+
+        try {
+            const data = await this._basemapFetchInProgress;
+            this.basemapData = data;
+            this._basemapLoadError = null;
+            return data;
+        } catch (error) {
+            this._basemapLoadError = error;
+            throw error;
+        } finally {
+            this._basemapFetchInProgress = null;
         }
     }
 
     /**
-     * Hide stale data warning in UI
+     * Internal: Actually perform the basemap fetch
      */
-    hideStaleDataWarning() {
-        const warning = document.getElementById('stale-data-warning');
-        if (warning) {
-            warning.classList.add('hidden');
+    async _doFetchBasemap() {
+        __PERF__ && console.time('⏱ basemap:total');
+        __PERF__ && console.time('⏱ basemap:fetch');
+
+        const data = await this.fetchWithRetry(this.BASEMAP_URL, 30000);
+
+        __PERF__ && console.timeEnd('⏱ basemap:fetch');
+
+        // Verify basemap format version
+        const serverVersion = data.v;
+        if (serverVersion !== this.EXPECTED_BASEMAP_VERSION) {
+            const error = new Error(
+                `Basemap format version mismatch: server has v${serverVersion}, client expects v${this.EXPECTED_BASEMAP_VERSION}. ` +
+                `Please refresh the page.`
+            );
+            error.isVersionMismatch = true;
+            this.showVersionMismatchWarning('basemap', serverVersion, this.EXPECTED_BASEMAP_VERSION);
+            throw error;
         }
+
+        __PERF__ && console.time('⏱ basemap:decode');
+
+        // Decode base64 coords for all basemap features
+        const decodeFeatures = (features) => {
+            if (!features) return [];
+            return features.map(f => ({
+                ...f,
+                c: this.decodeCoords(f.c)
+            }));
+        };
+
+        const decoded = {
+            v: data.v,
+            r: decodeFeatures(data.r),
+            p: decodeFeatures(data.p),
+            w: decodeFeatures(data.w)
+        };
+
+        __PERF__ && console.timeEnd('⏱ basemap:decode');
+        __PERF__ && console.timeEnd('⏱ basemap:total');
+        console.log(`  Basemap: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water`);
+
+        return decoded;
     }
 
     /**
@@ -366,14 +325,12 @@ export class DataLoader {
     showVersionMismatchWarning(dataType, serverVersion, expectedVersion) {
         console.error(`Version mismatch for ${dataType}: server v${serverVersion}, expected v${expectedVersion}`);
 
-        // Try to show existing warning element if it exists
-        const warning = document.getElementById('version-mismatch-warning');
-        if (warning) {
-            warning.classList.remove('hidden');
+        // Check for existing warning
+        if (document.getElementById('version-mismatch-warning')) {
             return;
         }
 
-        // Otherwise create a toast notification
+        // Create toast notification
         const toast = document.createElement('div');
         toast.id = 'version-mismatch-warning';
         toast.style.cssText = `
@@ -399,86 +356,52 @@ export class DataLoader {
     }
 
     /**
-     * Sleep for specified milliseconds
-     * @param {number} ms Milliseconds to sleep
-     * @returns {Promise<void>}
+     * Show data load error in UI
+     * @param {string} message Error message
      */
-    sleep(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
+    showLoadError(message) {
+        // Check for existing error
+        if (document.getElementById('data-load-error')) {
+            return;
+        }
+
+        const toast = document.createElement('div');
+        toast.id = 'data-load-error';
+        toast.style.cssText = `
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #dc3545;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            z-index: 10000;
+            font-family: system-ui, sans-serif;
+            font-size: 14px;
+            text-align: center;
+            max-width: 90vw;
+        `;
+        toast.innerHTML = `
+            <strong>Failed to load data</strong><br>
+            ${message}<br>
+            <a href="javascript:location.reload()" style="color: white; text-decoration: underline;">Retry</a>
+        `;
+        document.body.appendChild(toast);
     }
 
     /**
-     * Fetch all pre-processed data from the proxy server
-     * Uses promise deduplication to prevent parallel fetches
-     * @returns {Promise<Object>} Pre-processed data with all layers
-     */
-    async fetchPreprocessedData() {
-        // If already cached, return immediately
-        if (this.preprocessedData) {
-            return this.preprocessedData;
-        }
-
-        // If fetch is in progress, wait for it (prevents duplicate requests)
-        if (this._fetchInProgress) {
-            return this._fetchInProgress;
-        }
-
-        // Start fetch and store promise for concurrent callers
-        this._fetchInProgress = this._doFetchPreprocessedData();
-
-        try {
-            const data = await this._fetchInProgress;
-            this.preprocessedData = data;
-            return data;
-        } finally {
-            this._fetchInProgress = null;
-        }
-    }
-
-    /**
-     * Internal: Actually perform the fetch
-     */
-    async _doFetchPreprocessedData() {
-        console.log('Fetching pre-processed data from proxy...');
-        const startTime = performance.now();
-
-        // Browser automatically handles ETag caching:
-        // - First request: 200 OK with data
-        // - Subsequent requests: sends If-None-Match header
-        // - If unchanged: 304 Not Modified (browser uses cached copy)
-        // - If changed: 200 OK with new data
-        const response = await this.fetchWithTimeout(this.PROXY_URL, 15000);
-
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-
-        const data = await response.json();
-
-        // Verify data format version matches expected
-        const serverVersion = data.v || data.version;
-        if (serverVersion !== this.EXPECTED_DATA_VERSION) {
-            const error = new Error(
-                `Data format version mismatch: server has v${serverVersion}, client expects v${this.EXPECTED_DATA_VERSION}. ` +
-                `Please refresh the page or clear your browser cache.`
-            );
-            error.isVersionMismatch = true;
-            this.showVersionMismatchWarning('data', serverVersion, this.EXPECTED_DATA_VERSION);
-            throw error;
-        }
-
-        const elapsed = (performance.now() - startTime).toFixed(0);
-        console.log(`✓ Pre-processed data loaded in ${elapsed}ms (version: ${serverVersion})`);
-
-        return data;
-    }
-
-    /**
-     * Get a specific layer from pre-processed data (v3 format)
+     * Get a specific layer from pre-processed data
      * @param {string} layerName Layer name (streetSweeping, parkingMeters, rppZones, blueZones)
      * @returns {Promise<Object>} Decoded layer data
      */
     async getLayer(layerName) {
+        // Return cached decoded layer if available
+        if (this._decodedLayers.has(layerName)) {
+            return this._decodedLayers.get(layerName);
+        }
+
         const data = await this.fetchPreprocessedData();
 
         const slimKeys = {
@@ -495,17 +418,23 @@ export class DataLoader {
         const layerData = layers[slimKey];
         if (!layerData) return null;
 
+        let decoded;
+
         // Street sweeping: merged format with schedules array
         if (layerName === 'streetSweeping') {
-            return this.convertMergedStreetSweeping(layerData);
+            decoded = this.convertMergedStreetSweeping(layerData);
         }
-
         // Other layers: array of slim features
-        if (Array.isArray(layerData)) {
-            return this.decodeSlimFeatures(layerName, layerData);
+        else if (Array.isArray(layerData)) {
+            decoded = this.decodeSlimFeatures(layerName, layerData);
+        }
+        else {
+            decoded = layerData;
         }
 
-        return layerData;
+        // Cache decoded result
+        this._decodedLayers.set(layerName, decoded);
+        return decoded;
     }
 
     /**
@@ -515,16 +444,15 @@ export class DataLoader {
      * - f: array of features with sc (schedules) array
      * - ix: day index mapping day -> feature indices
      *
-     * Output: simple array with decoded coords + properties
-     * Simple format - just the data we need
-     *
      * @param {Object} mergedData Object with f and ix properties
      * @returns {Object} {features: [...], _dayIndex: {...}}
      */
     convertMergedStreetSweeping(mergedData) {
+        __PERF__ && console.time('⏱ streets:decode');
+
         const { f: rawFeatures, ix: dayIndex } = mergedData;
 
-        // Simple format: decode coords, keep properties flat
+        // Decode coords, keep properties flat
         const features = rawFeatures.map(mf => ({
             coords: this.decodeCoords(mf.c),  // Float64Array
             sc: mf.sc,   // schedules array
@@ -534,10 +462,12 @@ export class DataLoader {
             hr: mf.hr    // hour limit
         }));
 
+        __PERF__ && console.timeEnd('⏱ streets:decode');
+
         // Log stats
         const multiDay = features.filter(f => f.sc.length > 1).length;
         const totalSchedules = features.reduce((sum, f) => sum + f.sc.length, 0);
-        console.log(`  Merged street sweeping: ${features.length} segments (${multiDay} multi-day, ${totalSchedules} total schedules)`);
+        console.log(`  Streets: ${features.length} segments (${multiDay} multi-day, ${totalSchedules} schedules)`);
 
         return {
             features,
@@ -547,11 +477,7 @@ export class DataLoader {
 
     /**
      * Decode slim format features
-     * Used for: parkingMeters, rppZones, blueZones (NOT streetSweeping)
-     *
-     * Output format:
-     *   Points (P): {x, y, ...props} - world coordinates
-     *   Polygons (Y): {rings: [Float64Array], ...props} - world coordinates
+     * Used for: parkingMeters, rppZones, blueZones
      *
      * @param {string} layerName Layer name
      * @param {Array} features Slim format features
@@ -599,7 +525,7 @@ export class DataLoader {
     async fetchParkingRegulations() {
         const layer = await this.getLayer('rppZones');
         if (layer) {
-            console.log(`✓ RPP zones: ${layer.features?.length || 0} polygons`);
+            console.log(`  RPP zones: ${layer.features?.length || 0} polygons`);
             return layer;
         }
         throw new Error('Failed to load RPP zones');
@@ -612,7 +538,7 @@ export class DataLoader {
     async fetchStreetSweeping() {
         const layer = await this.getLayer('streetSweeping');
         if (layer) {
-            console.log(`✓ Street sweeping: ${layer.features?.length || 0} segments`);
+            console.log(`  Street sweeping: ${layer.features?.length || 0} segments`);
             return layer;
         }
         throw new Error('Failed to load street sweeping');
@@ -625,7 +551,7 @@ export class DataLoader {
     async fetchParkingMeters() {
         const layer = await this.getLayer('parkingMeters');
         if (layer) {
-            console.log(`✓ Parking meters: ${layer.features?.length || 0} points`);
+            console.log(`  Parking meters: ${layer.features?.length || 0} points`);
             return layer;
         }
         throw new Error('Failed to load parking meters');
@@ -638,89 +564,36 @@ export class DataLoader {
     async fetchBlueZones() {
         const layer = await this.getLayer('blueZones');
         if (layer) {
-            console.log(`✓ Blue zones: ${layer.features?.length || 0} points`);
+            console.log(`  Blue zones: ${layer.features?.length || 0} points`);
             return layer;
         }
         throw new Error('Failed to load blue zones');
     }
 
     /**
-     * Fetch basemap data (OSM roads, parks, water)
-     * @returns {Promise<Object>} Basemap data with roads, parks, water arrays
+     * Load all data in background on page load.
+     * Reports status via callback for each layer.
+     * @param {Function} onLayerReady Callback: (layerName, hasValidData) => void
      */
-    async fetchBasemap() {
-        // Return cached if available
-        if (this.basemapData) {
-            return this.basemapData;
-        }
-
-        // Check for in-flight request
-        if (this._basemapFetchInProgress) {
-            return this._basemapFetchInProgress;
-        }
-
-        this._basemapFetchInProgress = (async () => {
-            console.log('Fetching basemap data...');
-            const startTime = performance.now();
-
-            const response = await this.fetchWithTimeout(this.BASEMAP_URL, 30000);
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            }
-
-            const data = await response.json();
-
-            // Verify basemap format version matches expected
-            const serverVersion = data.v;
-            if (serverVersion !== this.EXPECTED_BASEMAP_VERSION) {
-                const error = new Error(
-                    `Basemap format version mismatch: server has v${serverVersion}, client expects v${this.EXPECTED_BASEMAP_VERSION}. ` +
-                    `Please refresh the page or clear your browser cache.`
-                );
-                error.isVersionMismatch = true;
-                this.showVersionMismatchWarning('basemap', serverVersion, this.EXPECTED_BASEMAP_VERSION);
-                throw error;
-            }
-
-            // Decode base64 coords for all basemap features
-            const decodeFeatures = (features) => {
-                if (!features) return [];
-                return features.map(f => ({
-                    ...f,
-                    c: this.decodeCoords(f.c)
-                }));
-            };
-
-            const decoded = {
-                v: data.v,
-                r: decodeFeatures(data.r),
-                p: decodeFeatures(data.p),
-                w: decodeFeatures(data.w)
-            };
-
-            const elapsed = (performance.now() - startTime).toFixed(0);
-            console.log(`✓ Basemap loaded: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water in ${elapsed}ms`);
-
-            this.basemapData = decoded;
-            return decoded;
-        })();
+    async loadAllData(onLayerReady = null) {
+        console.log('Loading data...');
 
         try {
-            return await this._basemapFetchInProgress;
-        } finally {
-            this._basemapFetchInProgress = null;
+            // First load the main data file (all layers in one request)
+            await this.fetchPreprocessedData();
+        } catch (error) {
+            console.error('Failed to load main data:', error.message);
+            this.showLoadError(error.message);
+
+            // Report all layers as failed
+            if (onLayerReady) {
+                ['streetSweeping', 'parkingRegulations', 'parkingMeters', 'blueZones']
+                    .forEach(name => onLayerReady(name, false));
+            }
+            return;
         }
-    }
 
-    /**
-     * Prefetch all data layers in the background
-     * Call this on page load to have data ready when user enables layers
-     * @param {Function} onLayerReady Optional callback when each layer is ready (layerName, hasValidData) => void
-     */
-    async prefetchAllLayers(onLayerReady = null) {
-        console.log('Prefetching data layers in background...');
-
-        // Fire all requests in parallel (non-blocking)
+        // Now decode each layer and report status
         const layers = [
             { name: 'streetSweeping', fetch: () => this.fetchStreetSweeping() },
             { name: 'parkingRegulations', fetch: () => this.fetchParkingRegulations() },
@@ -728,54 +601,78 @@ export class DataLoader {
             { name: 'blueZones', fetch: () => this.fetchBlueZones() }
         ];
 
-        const promises = layers.map(({ name, fetch }) =>
-            fetch()
-                .then(data => {
-                    console.log(`✓ ${name} prefetched`);
+        for (const { name, fetch } of layers) {
+            try {
+                const data = await fetch();
+                const hasValidData = this.validateLayerData(data);
 
-                    // Check if data has valid features
-                    let hasValidData = true;
-                    if (data && data.features) {
-                        // Validate based on feature type:
-                        // - Streets: f.coords (Float64Array)
-                        // - Points: f.x defined
-                        // - Polygons: f.rings
-                        const validFeatures = data.features.filter(f =>
-                            (f.coords && f.coords.length >= 4) ||
-                            (f.x !== undefined && f.y !== undefined) ||
-                            (f.rings && f.rings.length > 0)
-                        );
-                        hasValidData = validFeatures.length > 0;
+                if (!hasValidData) {
+                    console.warn(`${name} has no valid geographic data`);
+                }
 
-                        if (!hasValidData) {
-                            console.warn(`⚠ ${name} has no valid geographic data (${data.features.length} features, 0 valid)`);
-                        }
-                    }
+                if (onLayerReady) {
+                    onLayerReady(name, hasValidData);
+                }
+            } catch (error) {
+                console.error(`Failed to decode ${name}:`, error.message);
+                if (onLayerReady) {
+                    onLayerReady(name, false);
+                }
+            }
+        }
 
-                    if (onLayerReady) {
-                        onLayerReady(name, hasValidData);
-                    }
+        console.log('Data loading complete');
+    }
 
-                    return { name, hasValidData };
-                })
-                .catch(error => {
-                    // Handle individual layer fetch failures gracefully
-                    console.error(`✗ ${name} prefetch failed:`, error.message);
-                    if (onLayerReady) {
-                        onLayerReady(name, false);
-                    }
-                    return { name, hasValidData: false, error: true };
-                })
+    /**
+     * Validate that layer data contains usable features
+     * @param {Object} data Layer data with features array
+     * @returns {boolean} True if data has valid features
+     */
+    validateLayerData(data) {
+        if (!data || !data.features || data.features.length === 0) {
+            return false;
+        }
+
+        // Check that at least some features have valid geometry
+        const validFeatures = data.features.filter(f =>
+            (f.coords && f.coords.length >= 4) ||  // LineString (2+ points)
+            (f.x !== undefined && f.y !== undefined) ||  // Point
+            (f.rings && f.rings.length > 0)  // Polygon
         );
 
-        // Don't wait for completion - let them load in background
-        Promise.all(promises).then(results => {
-            const validLayers = results.filter(r => r.hasValidData).length;
-            const failedLayers = results.filter(r => r.error).length;
-            if (failedLayers > 0) {
-                console.warn(`⚠ ${failedLayers} layer(s) failed to load`);
-            }
-            console.log(`✓ Data prefetch complete (${validLayers}/${results.length} layers ready)`);
-        });
+        return validFeatures.length > 0;
+    }
+
+    /**
+     * Check if data has been loaded successfully
+     * @returns {boolean}
+     */
+    isDataLoaded() {
+        return this.preprocessedData !== null;
+    }
+
+    /**
+     * Check if basemap has been loaded successfully
+     * @returns {boolean}
+     */
+    isBasemapLoaded() {
+        return this.basemapData !== null;
+    }
+
+    /**
+     * Get last data load error, if any
+     * @returns {Error|null}
+     */
+    getDataLoadError() {
+        return this._dataLoadError;
+    }
+
+    /**
+     * Get last basemap load error, if any
+     * @returns {Error|null}
+     */
+    getBasemapLoadError() {
+        return this._basemapLoadError;
     }
 }

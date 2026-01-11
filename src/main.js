@@ -3,6 +3,8 @@
  * Initializes the map, geolocation, data loading, and UI components
  */
 
+// Performance timing: enable via __PERF__=true in index.html
+
 import { SFParkMapAdapter } from './map/SFParkMapAdapter.js';
 import { CustomGeolocationController } from './map/CustomGeolocationController.js';
 import { CustomLayerManager } from './map/CustomLayerManager.js';
@@ -25,15 +27,17 @@ const app = {
  */
 async function init() {
     try {
-        console.log('Initializing SF Park application...');
+        __PERF__ && console.time('⏱ app:total');
+        __PERF__ && console.time('⏱ app:init');
 
         // Initialize map
+        __PERF__ && console.time('⏱ map:init');
         const container = document.getElementById('map');
         app.map = new SFParkMapAdapter(container, {
             center: { lat: 37.7749, lng: -122.4194 },
             zoom: 13
         });
-        console.log('Map initialized');
+        __PERF__ && console.timeEnd('⏱ map:init');
 
         // Initialize data loader
         app.dataLoader = new DataLoader();
@@ -73,16 +77,19 @@ async function init() {
         // Re-initialize layer toggles now that SmartViewController has created the checkboxes
         app.uiController.initializeLayerToggles();
         app.uiController.initializeDayFilterDropdown();
-        console.log('Layer toggles initialized');
 
-        // Start prefetching data in background (non-blocking)
-        // Pass callback to enable checkboxes as data loads
-        app.dataLoader.prefetchAllLayers((layerName, hasValidData) => {
+        __PERF__ && console.timeEnd('⏱ app:init');
+
+        // Load data in background (non-blocking)
+        // Pass callback to enable checkboxes as each layer is decoded
+        app.dataLoader.loadAllData((layerName, hasValidData) => {
             app.uiController.enableLayerCheckbox(layerName, hasValidData);
         });
 
         // After prefetch starts, initialize smart view (loads street sweeping + RPP)
+        __PERF__ && console.time('⏱ smartView:init');
         app.smartView.initializeSmartView();
+        __PERF__ && console.timeEnd('⏱ smartView:init');
 
         // Set up network status monitoring
         setupNetworkMonitoring();
@@ -96,7 +103,8 @@ async function init() {
             loadingOverlay.classList.add('hidden');
         }
 
-        console.log('SF Park application initialized successfully');
+        __PERF__ && console.timeEnd('⏱ app:total');
+        console.log('App ready');
 
     } catch (error) {
         console.error('Failed to initialize application:', error);
@@ -136,25 +144,14 @@ async function init() {
  * Set up network status monitoring
  */
 function setupNetworkMonitoring() {
-    // Monitor online/offline status
     window.addEventListener('online', () => {
         console.log('Network connection restored');
-        if (app.dataLoader) {
-            app.dataLoader.hideStaleDataWarning();
-        }
-
-        // Show notification
         showNetworkNotification('Back online', 'success');
     });
 
     window.addEventListener('offline', () => {
         console.log('Network connection lost');
-        if (app.dataLoader) {
-            app.dataLoader.showStaleDataWarning();
-        }
-
-        // Show notification
-        showNetworkNotification('No network connection - using cached data', 'warning');
+        showNetworkNotification('No network connection', 'warning');
     });
 }
 

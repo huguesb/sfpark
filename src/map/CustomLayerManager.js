@@ -66,15 +66,67 @@ export class CustomLayerManager {
     }
 
     /**
-     * Load basemap data (OSM roads) in background
+     * Load basemap data (OSM roads) in background with retry
      */
     async loadBasemap() {
-        try {
-            const basemapData = await this.dataLoader.fetchBasemap();
-            this.map.setBasemapData(basemapData);
-        } catch (error) {
-            console.warn('Failed to load basemap:', error.message);
+        const maxRetries = 2;
+        let lastError;
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                const basemapData = await this.dataLoader.fetchBasemap();
+                this.map.setBasemapData(basemapData);
+                return; // Success
+            } catch (error) {
+                lastError = error;
+                console.warn(`Basemap load attempt ${attempt + 1} failed:`, error.message);
+
+                if (attempt < maxRetries) {
+                    // Wait before retrying (exponential backoff)
+                    await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
+                }
+            }
         }
+
+        // All retries exhausted - show user feedback
+        console.error('Failed to load basemap after retries:', lastError.message);
+        this.showBasemapError();
+    }
+
+    /**
+     * Show basemap load error notification
+     */
+    showBasemapError() {
+        // Check for existing notification
+        if (document.getElementById('basemap-error')) {
+            return;
+        }
+
+        const toast = document.createElement('div');
+        toast.id = 'basemap-error';
+        toast.style.cssText = `
+            position: fixed;
+            bottom: 70px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #ff9800;
+            color: white;
+            padding: 10px 20px;
+            border-radius: 6px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+            z-index: 9999;
+            font-family: system-ui, sans-serif;
+            font-size: 13px;
+        `;
+        toast.textContent = 'Map background failed to load';
+        document.body.appendChild(toast);
+
+        // Auto-dismiss after 5 seconds
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transition = 'opacity 0.3s';
+            setTimeout(() => toast.remove(), 300);
+        }, 5000);
     }
 
     /**
@@ -90,6 +142,8 @@ export class CustomLayerManager {
         }
 
         this.layerGroups.set(layerName, true);
+
+        __PERF__ && console.time(`⏱ render:${layerName}`);
 
         if (layerName === 'streetSweeping') {
             this.map.setStreetData(data);
@@ -120,6 +174,8 @@ export class CustomLayerManager {
             );
             this.updateFeatureCount(layerName, data.features?.length || 0);
         }
+
+        __PERF__ && console.timeEnd(`⏱ render:${layerName}`);
     }
 
     /**
