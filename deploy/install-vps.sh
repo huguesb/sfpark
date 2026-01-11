@@ -55,7 +55,7 @@ location = /sfpark/data-basemap.json {
     # Prefer brotli, fallback to gzip (brotli ~20% smaller)
     # brotli_static on;  # TODO: enable once .br files are deployed
     gzip_static on;
-    add_header Cache-Control "public, max-age=604800";  # 7 days - OSM data is stable
+    add_header Cache-Control "no-cache";  # etag-only caching
     etag on;
     gzip on;
     gzip_types application/json;

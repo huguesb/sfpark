@@ -361,7 +361,8 @@ export class UIController {
                 // Request geolocation permission and center map
                 const position = await this.geolocation.getCurrentPosition();
                 if (position) {
-                    this.map.setView([position.lat, position.lng], 16);
+                    this.map.setCenter(position.lat, position.lng);
+                    this.map.setZoom(16);
                 }
             } catch (error) {
                 console.error('Failed to get GPS location:', error);
@@ -459,19 +460,12 @@ export class UIController {
         const lng = parseFloat(result.lon);
 
         // Navigate to location
-        this.map.setView([lat, lng], 17, {
-            animate: true,
-            duration: 0.5
-        });
+        this.map.setCenter(lat, lng);
+        this.map.setZoom(17);
 
-        // Remove previous search marker
-        if (this.searchMarker) {
-            this.searchMarker.remove();
-        }
-
-        // Add search marker and show popup
-        this.searchMarker = this.map.addSearchMarker(lat, lng);
-        this.searchMarker.bindPopup(result.display_name).openPopup();
+        // Set search marker and show popup
+        this.map.setSearchMarker(lat, lng);
+        this.map.showPopup(lat, lng, result.display_name);
 
         // Hide search results
         const searchResults = document.getElementById('search-results');
@@ -534,7 +528,9 @@ export class UIController {
      */
     showPopup(feature, latlng) {
         const content = this.createPopupContent(feature);
-        this.map.showPopup(latlng, content);
+        const lat = Array.isArray(latlng) ? latlng[0] : latlng.lat;
+        const lng = Array.isArray(latlng) ? latlng[1] : latlng.lng;
+        this.map.showPopup(lat, lng, content);
     }
 
     /**

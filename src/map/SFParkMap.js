@@ -116,6 +116,10 @@ export class SFParkMap {
         // Current popup
         this._activePopup = null;
 
+        // Markers (user location, search result)
+        this._userLocation = null;
+        this._searchMarker = null;
+
         // Render state - track what's actually drawn vs current viewport
         this._renderScheduled = false;
         this._renderedTopLeftWorld = { ...this.viewport._topLeftWorld };
@@ -202,6 +206,13 @@ export class SFParkMap {
      */
     getBounds() {
         return this.viewport.getBounds();
+    }
+
+    /**
+     * Force a render (public API)
+     */
+    render() {
+        this._scheduleRender();
     }
 
     /**
@@ -499,6 +510,17 @@ export class SFParkMap {
     }
 
     /**
+     * Show popup at lat/lng location (converts to screen coords)
+     * @param {number} lat Latitude
+     * @param {number} lng Longitude
+     * @param {string} content HTML content
+     */
+    showPopup(lat, lng, content) {
+        const pt = this.viewport.latLngToPixel(lat, lng);
+        this._showPopup(pt.x, pt.y, content);
+    }
+
+    /**
      * Destroy the map and clean up resources
      */
     destroy() {
@@ -757,8 +779,9 @@ export class SFParkMap {
         this._renderMeters(ctx);
         this._renderBlueZones(ctx);
 
-        // 5. Draw user location marker (if set)
+        // 5. Draw markers (user location, search result)
         this._renderUserMarker(ctx);
+        this._renderSearchMarker(ctx);
     }
 
     _renderBasemap(ctx) {
@@ -881,8 +904,8 @@ export class SFParkMap {
     _renderUserMarker(ctx) {
         if (!this._userLocation) return;
 
-        const { lat, lng, accuracy } = this._userLocation;
-        const pt = this.viewport.latLngToPixel(lat, lng);
+        const { worldX, worldY, accuracy, lat } = this._userLocation;
+        const pt = this.viewport.worldToPixel(worldX, worldY);
 
         // Draw accuracy circle
         if (accuracy) {
@@ -906,13 +929,15 @@ export class SFParkMap {
     }
 
     /**
-     * Set user location marker
-     * @param {number} lat Latitude
-     * @param {number} lng Longitude
+     * Set user location marker (converts lat/lng to world coords at boundary)
+     * @param {number} lat Latitude (from browser Geolocation API)
+     * @param {number} lng Longitude (from browser Geolocation API)
      * @param {number} accuracy Accuracy in meters
      */
     setUserLocation(lat, lng, accuracy) {
-        this._userLocation = { lat, lng, accuracy };
+        const world = this.viewport.latLngToWorld(lat, lng);
+        // Store world coords + lat (needed for accuracy circle meters-per-pixel calc)
+        this._userLocation = { worldX: world.x, worldY: world.y, accuracy, lat };
         this._scheduleRender();
     }
 
@@ -922,6 +947,72 @@ export class SFParkMap {
     clearUserLocation() {
         this._userLocation = null;
         this._scheduleRender();
+    }
+
+    /**
+     * Set search marker (converts lat/lng to world coords at boundary)
+     * @param {number} lat Latitude
+     * @param {number} lng Longitude
+     */
+    setSearchMarker(lat, lng) {
+        const world = this.viewport.latLngToWorld(lat, lng);
+        this._searchMarker = { worldX: world.x, worldY: world.y };
+        this._scheduleRender();
+    }
+
+    /**
+     * Clear search marker
+     */
+    clearSearchMarker() {
+        this._searchMarker = null;
+        this._scheduleRender();
+    }
+
+    _renderSearchMarker(ctx) {
+        if (!this._searchMarker) return;
+
+        const { worldX, worldY } = this._searchMarker;
+        const pt = this.viewport.worldToPixel(worldX, worldY);
+
+        // Draw search pin marker
+        const pinHeight = 36;
+        const pinRadius = 12;
+
+        ctx.save();
+
+        // Shadow
+        ctx.beginPath();
+        ctx.ellipse(pt.x, pt.y + 2, 8, 4, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+        ctx.fill();
+
+        // Pin body (teardrop shape)
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.bezierCurveTo(
+            pt.x - pinRadius, pt.y - pinHeight * 0.4,
+            pt.x - pinRadius, pt.y - pinHeight + pinRadius,
+            pt.x, pt.y - pinHeight + pinRadius
+        );
+        ctx.arc(pt.x, pt.y - pinHeight + pinRadius, pinRadius, Math.PI, 0, false);
+        ctx.bezierCurveTo(
+            pt.x + pinRadius, pt.y - pinHeight + pinRadius,
+            pt.x + pinRadius, pt.y - pinHeight * 0.4,
+            pt.x, pt.y
+        );
+        ctx.fillStyle = '#e53935';
+        ctx.fill();
+        ctx.strokeStyle = '#b71c1c';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Inner circle
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y - pinHeight + pinRadius, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffcdd2';
+        ctx.fill();
+
+        ctx.restore();
     }
 
     _renderZones(ctx) {

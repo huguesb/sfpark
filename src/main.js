@@ -5,7 +5,7 @@
 
 // Performance timing: enable via __PERF__=true in index.html
 
-import { SFParkMapAdapter } from './map/SFParkMapAdapter.js';
+import { SFParkMap } from './map/SFParkMap.js';
 import { CustomGeolocationController } from './map/CustomGeolocationController.js';
 import { CustomLayerManager } from './map/CustomLayerManager.js';
 import { DataLoader } from './dataLoader.js';
@@ -33,7 +33,7 @@ async function init() {
         // Initialize map
         __PERF__ && console.time('⏱ map:init');
         const container = document.getElementById('map');
-        app.map = new SFParkMapAdapter(container, {
+        app.map = new SFParkMap(container, {
             center: { lat: 37.7749, lng: -122.4194 },
             zoom: 13
         });

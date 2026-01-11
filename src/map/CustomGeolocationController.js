@@ -1,14 +1,12 @@
 /**
- * CustomGeolocationController - Geolocation for custom SFParkMap
+ * CustomGeolocationController - Geolocation for SFParkMap
  *
- * Simplified geolocation controller that works with the custom map.
+ * Handles browser geolocation and displays user position on the map.
  */
 
 export class CustomGeolocationController {
-    constructor(mapAdapter) {
-        this.adapter = mapAdapter;
-        this.map = mapAdapter.map;
-        this.userMarker = null;
+    constructor(map) {
+        this.map = map;
         this.watchId = null;
         this.hasLocation = false;
         this._lastCoords = null;
@@ -28,16 +26,36 @@ export class CustomGeolocationController {
                 (position) => {
                     console.log('Geolocation granted');
                     this.updateUserLocation(position.coords);
-                    this.adapter.setView(
-                        [position.coords.latitude, position.coords.longitude],
-                        16
-                    );
+                    this.map.setCenter(position.coords.latitude, position.coords.longitude);
+                    this.map.setZoom(16);
                     resolve(position.coords);
                 },
                 (error) => {
                     console.warn('Geolocation failed:', error.message);
                     resolve(null);
                 },
+                { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+            );
+        });
+    }
+
+    /**
+     * Get current position (one-shot, no map update)
+     */
+    async getCurrentPosition() {
+        if (!navigator.geolocation) {
+            return null;
+        }
+
+        return new Promise((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+                (position) => {
+                    resolve({
+                        lat: position.coords.latitude,
+                        lng: position.coords.longitude
+                    });
+                },
+                () => resolve(null),
                 { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
             );
         });
@@ -71,17 +89,11 @@ export class CustomGeolocationController {
      */
     updateUserLocation(coords) {
         this._lastCoords = coords;
+        this.map.setUserLocation(coords.latitude, coords.longitude, coords.accuracy);
 
-        if (!this.userMarker) {
-            this.userMarker = this.adapter.addUserMarker(
-                coords.latitude,
-                coords.longitude,
-                coords.accuracy
-            );
+        if (!this.hasLocation) {
             this.hasLocation = true;
             this.showRecenterButton();
-        } else {
-            this.userMarker.setLatLng([coords.latitude, coords.longitude]);
         }
     }
 
@@ -90,10 +102,8 @@ export class CustomGeolocationController {
      */
     recenter() {
         if (this._lastCoords) {
-            this.adapter.setView(
-                [this._lastCoords.latitude, this._lastCoords.longitude],
-                16
-            );
+            this.map.setCenter(this._lastCoords.latitude, this._lastCoords.longitude);
+            this.map.setZoom(16);
         }
     }
 
@@ -116,9 +126,6 @@ export class CustomGeolocationController {
      */
     destroy() {
         this.stopWatching();
-        if (this.userMarker) {
-            this.userMarker.remove();
-            this.userMarker = null;
-        }
+        this.map.clearUserLocation();
     }
 }

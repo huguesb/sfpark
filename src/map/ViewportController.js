@@ -122,25 +122,41 @@ export class ViewportController {
     }
 
     /**
-     * Convert lat/lng to world pixel coordinates (at zoom 0, tile size 256)
-     * @private
+     * Convert lat/lng to world coordinates (Web Mercator, 0-256 at zoom 0)
+     * Use this at external API boundaries to convert incoming lat/lng.
+     * @param {number} lat Latitude
+     * @param {number} lng Longitude
+     * @returns {{x: number, y: number}} World coordinates
      */
-    _latLngToWorld(lat, lng) {
+    latLngToWorld(lat, lng) {
         const x = (lng + 180) / 360 * TILE_SIZE;
         const sinLat = Math.sin(lat * Math.PI / 180);
         const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * TILE_SIZE;
         return { x, y };
     }
 
+    // Alias for internal use (keeping existing calls working)
+    _latLngToWorld(lat, lng) {
+        return this.latLngToWorld(lat, lng);
+    }
+
     /**
-     * Convert world pixel coordinates to lat/lng
-     * @private
+     * Convert world coordinates to lat/lng
+     * Use this at external API boundaries when returning geographic coordinates.
+     * @param {number} x World X coordinate
+     * @param {number} y World Y coordinate
+     * @returns {{lat: number, lng: number}} Geographic coordinates
      */
-    _worldToLatLng(x, y) {
+    worldToLatLng(x, y) {
         const lng = x / TILE_SIZE * 360 - 180;
         const n = Math.PI - 2 * Math.PI * y / TILE_SIZE;
         const lat = 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
         return { lat, lng };
+    }
+
+    // Alias for internal use
+    _worldToLatLng(x, y) {
+        return this.worldToLatLng(x, y);
     }
 
     /**

@@ -1,8 +1,7 @@
 /**
- * CustomLayerManager - Layer manager for the custom SFParkMap
+ * CustomLayerManager - Layer manager for SFParkMap
  *
- * Simplified layer manager that works with SFParkMapAdapter,
- * providing compatibility with SmartViewController.
+ * Manages layer visibility, data loading, and color functions.
  */
 
 // Day colors (same as layers.js)
@@ -47,9 +46,8 @@ function formatTime(minutes) {
 }
 
 export class CustomLayerManager {
-    constructor(mapAdapter, dataLoader) {
-        this.map = mapAdapter.map;  // The actual SFParkMap instance
-        this.adapter = mapAdapter;
+    constructor(map, dataLoader) {
+        this.map = map;
         this.dataLoader = dataLoader;
         this.layers = new Map();
         this.layerGroups = new Map();
