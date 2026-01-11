@@ -27,3 +27,4 @@ Thumbs.db
 # Build artifacts (if we add build step later)
 dist/
 build/
+.cache/

@@ -37,8 +37,8 @@ import (
 const (
 	// DataVersion: v4 = int32 quantized coordinates
 	DataVersion = 4
-	// BasemapVersion: v4 = TI/YBI in land polygon, filtered Marin roads
-	BasemapVersion = 4
+	// BasemapVersion: v5 = multiple land polygons from OSM boundary (SF mainland + TI/YBI)
+	BasemapVersion = 5
 )
 
 // SlimOutput is the top-level structure for the slim format.
@@ -214,6 +214,13 @@ func generateBasemapData(fetcher *fetch.Fetcher, outputBase string, pretty bool)
 	}
 	log.Printf("  Fetched %d OSM elements", len(osmData.Elements))
 
+	log.Println("Fetching OSM coastline data...")
+	coastlineData, err := fetcher.FetchOSMCoastline()
+	if err != nil {
+		return fmt.Errorf("fetch OSM coastline: %w", err)
+	}
+	log.Printf("  Fetched %d coastline elements", len(coastlineData.Elements))
+
 	log.Println("Processing basemap...")
 	roads, parks, water, err := process.ProcessOSMBasemap(osmData)
 	if err != nil {
@@ -221,12 +228,19 @@ func generateBasemapData(fetcher *fetch.Fetcher, outputBase string, pretty bool)
 	}
 	log.Printf("  Basemap: %d roads, %d parks, %d water features", len(roads), len(parks), len(water))
 
+	log.Println("Processing SF coastline...")
+	landPolygons, err := process.ProcessOSMCoastline(coastlineData)
+	if err != nil {
+		return fmt.Errorf("process SF coastline: %w", err)
+	}
+	log.Printf("  Land polygons: %d (SF mainland + islands)", len(landPolygons))
+
 	basemapOutput := process.BasemapOutput{
 		Version: BasemapVersion,
 		Roads:   roads,
 		Parks:   parks,
 		Water:   water,
-		Land:    process.GetSFLandPolygon(),
+		Land:    landPolygons,
 	}
 
 	basemapPath := outputBase + "-basemap.json"

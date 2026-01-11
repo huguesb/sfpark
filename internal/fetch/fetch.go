@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -22,7 +25,8 @@ const (
 	BlueZonesURL          = "https://services.sfmta.com/arcgis/rest/services/Parking/parking/MapServer/1/query?where=1=1&outFields=*&f=geojson&resultRecordCount=5000"
 
 	// Overpass API for OSM road data (SF bounding box)
-	OverpassURL = "https://overpass-api.de/api/interpreter"
+	// Using Kumi mirror which is often more reliable than main
+	OverpassURL = "https://overpass.kumi.systems/api/interpreter"
 )
 
 // GeoJSON types
@@ -62,6 +66,14 @@ type OSMElement struct {
 	ID       int64             `json:"id"`
 	Tags     map[string]string `json:"tags,omitempty"`
 	Geometry []OSMNode         `json:"geometry,omitempty"` // For ways with out geom
+	Members  []OSMMember       `json:"members,omitempty"`  // For relations
+}
+
+type OSMMember struct {
+	Type     string    `json:"type"`
+	Ref      int64     `json:"ref"`
+	Role     string    `json:"role"`
+	Geometry []OSMNode `json:"geometry,omitempty"`
 }
 
 type OSMNode struct {
@@ -80,16 +92,50 @@ type FetchResults struct {
 
 // Fetcher handles HTTP requests with timeout and retry
 type Fetcher struct {
-	client *http.Client
+	client   *http.Client
+	cacheDir string
 }
 
 // NewFetcher creates a new Fetcher with the given timeout
 func NewFetcher(timeout time.Duration) *Fetcher {
+	// Use .cache directory in current working directory
+	cacheDir := ".cache"
+	os.MkdirAll(cacheDir, 0755)
+
 	return &Fetcher{
 		client: &http.Client{
 			Timeout: timeout,
 		},
+		cacheDir: cacheDir,
 	}
+}
+
+// readCache reads cached data from disk
+func (f *Fetcher) readCache(name string) ([]byte, error) {
+	path := filepath.Join(f.cacheDir, name+".json")
+	return os.ReadFile(path)
+}
+
+// writeCache writes data to disk cache
+func (f *Fetcher) writeCache(name string, data []byte) error {
+	path := filepath.Join(f.cacheDir, name+".json")
+	return os.WriteFile(path, data, 0644)
+}
+
+// loadFromCacheOrFail tries to load from cache, returns original error if cache miss
+func (f *Fetcher) loadFromCacheOrFail(name string, originalErr error) (*OverpassResponse, error) {
+	cached, err := f.readCache(name)
+	if err != nil {
+		return nil, fmt.Errorf("%w (no cache available)", originalErr)
+	}
+
+	var result OverpassResponse
+	if err := json.Unmarshal(cached, &result); err != nil {
+		return nil, fmt.Errorf("%w (cache corrupted: %v)", originalErr, err)
+	}
+
+	log.Printf("Using cached %s data", name)
+	return &result, nil
 }
 
 // FetchAll fetches all data sources in parallel
@@ -217,7 +263,10 @@ func (f *Fetcher) fetchParkingMeters(url string) ([]ParkingMeter, error) {
 
 // FetchOSMBasemap fetches basemap data from OpenStreetMap via Overpass API
 // Includes roads, parks, water bodies, and coastlines
+// Falls back to cached data on 504 errors (Overpass frequently overloaded)
 func (f *Fetcher) FetchOSMBasemap() (*OverpassResponse, error) {
+	const cacheName = "osm-basemap"
+
 	// Overpass query for SF basemap features
 	// - Roads: major road types (no service roads, footways, cycleways)
 	// - Parks: leisure=park, landuse=recreation_ground
@@ -237,9 +286,16 @@ out geom;`
 
 	resp, err := f.client.Post(OverpassURL, "text/plain", bytes.NewBufferString(query))
 	if err != nil {
-		return nil, fmt.Errorf("HTTP request failed: %w", err)
+		// Network error - try cache
+		return f.loadFromCacheOrFail(cacheName, err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusGatewayTimeout || resp.StatusCode == http.StatusServiceUnavailable {
+		// 504 or 503 - Overpass overloaded, try cache
+		log.Printf("Overpass returned %d, trying cache...", resp.StatusCode)
+		return f.loadFromCacheOrFail(cacheName, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status))
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -254,6 +310,126 @@ out geom;`
 	var result OverpassResponse
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse Overpass response: %w", err)
+	}
+
+	// Cache successful response
+	if err := f.writeCache(cacheName, body); err != nil {
+		log.Printf("Warning: failed to cache %s: %v", cacheName, err)
+	}
+
+	return &result, nil
+}
+
+// TIGERResponse represents GeoJSON from Census TIGER
+type TIGERResponse struct {
+	Type     string         `json:"type"`
+	Features []TIGERFeature `json:"features"`
+}
+
+type TIGERFeature struct {
+	Type       string          `json:"type"`
+	Geometry   TIGERGeometry   `json:"geometry"`
+	Properties json.RawMessage `json:"properties"`
+}
+
+type TIGERGeometry struct {
+	Type        string          `json:"type"`
+	Coordinates json.RawMessage `json:"coordinates"`
+}
+
+// FetchSFBoundary fetches San Francisco county boundary from Census TIGER
+// Returns high-resolution MultiPolygon with ~876 coordinates
+func (f *Fetcher) FetchSFBoundary() (*TIGERResponse, error) {
+	const cacheName = "sf-tiger-boundary"
+	const url = "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query?where=GEOID='06075'&outFields=*&f=geojson&outSR=4326"
+
+	resp, err := f.client.Get(url)
+	if err != nil {
+		return f.loadTIGERFromCacheOrFail(cacheName, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return f.loadTIGERFromCacheOrFail(cacheName, fmt.Errorf("HTTP %d: %s - %s", resp.StatusCode, resp.Status, string(body)))
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	var result TIGERResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse TIGER response: %w", err)
+	}
+
+	// Cache successful response
+	if err := f.writeCache(cacheName, body); err != nil {
+		log.Printf("Warning: failed to cache %s: %v", cacheName, err)
+	}
+
+	return &result, nil
+}
+
+// loadTIGERFromCacheOrFail tries to load TIGER data from cache
+func (f *Fetcher) loadTIGERFromCacheOrFail(name string, originalErr error) (*TIGERResponse, error) {
+	cached, err := f.readCache(name)
+	if err != nil {
+		return nil, fmt.Errorf("%w (no cache available)", originalErr)
+	}
+
+	var result TIGERResponse
+	if err := json.Unmarshal(cached, &result); err != nil {
+		return nil, fmt.Errorf("%w (cache corrupted: %v)", originalErr, err)
+	}
+
+	log.Printf("Using cached %s data", name)
+	return &result, nil
+}
+
+// FetchOSMCoastline fetches coastline data from OpenStreetMap via Overpass API
+// Returns natural=coastline ways for SF area
+func (f *Fetcher) FetchOSMCoastline() (*OverpassResponse, error) {
+	const cacheName = "sf-coastline"
+
+	// Overpass query for SF coastline only
+	// Wider bbox to capture all coastline segments that might connect
+	query := `[out:json][bbox:37.60,-122.60,37.90,-122.30];
+(
+  way["natural"="coastline"];
+);
+out geom;`
+
+	resp, err := f.client.Post(OverpassURL, "text/plain", bytes.NewBufferString(query))
+	if err != nil {
+		return f.loadFromCacheOrFail(cacheName, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusGatewayTimeout || resp.StatusCode == http.StatusServiceUnavailable {
+		log.Printf("Overpass returned %d for coastline, trying cache...", resp.StatusCode)
+		return f.loadFromCacheOrFail(cacheName, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status))
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("HTTP %d: %s - %s", resp.StatusCode, resp.Status, string(body))
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	var result OverpassResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse Overpass response: %w", err)
+	}
+
+	// Cache successful response
+	if err := f.writeCache(cacheName, body); err != nil {
+		log.Printf("Warning: failed to cache %s: %v", cacheName, err)
 	}
 
 	return &result, nil

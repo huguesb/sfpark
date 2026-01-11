@@ -84,12 +84,14 @@ export class SFParkMap {
             bounds: SF_BOUNDS
         });
 
-        // Vector basemap data (OSM roads, parks, water, land polygon)
+        // Vector basemap data (OSM roads, parks, water, land polygons)
         this._basemapRoads = null;
         this._basemapRoadTree = new RBush();
         this._basemapParks = null;
         this._basemapWater = null;
-        this._basemapLand = null; // SF land polygon for fill-invert coastline
+        this._basemapLand = null; // SF land polygons (array) for fill-invert coastline
+        this._landPaths = null;   // Cached Path2D objects for land (avoids recreating paths each frame)
+        this._roadPathsByTier = null; // Cached Path2D objects for roads by tier (1-6)
 
         // Data layers
         this._streetData = null;
@@ -472,11 +474,43 @@ export class SFParkMap {
             .filter(w => w.c && w.c.length >= 4) // Need at least 2 points
             .map(w => ({ ...this._computeBoundsQuantized(w.c), coords: w.c }));
 
-        // Store land polygon for fill-invert coastline rendering
+        // Store land polygons for fill-invert coastline rendering (array of Int32Arrays)
+        // Pre-create Path2D objects for efficient rendering (paths are reused each frame)
         this._basemapLand = data.land || null;
+        this._landPaths = null;
 
-        const hasLand = this._basemapLand && this._basemapLand.length >= 6;
-        console.log(`Basemap loaded: ${roads.length} roads, ${this._basemapParks.length} parks, ${this._basemapWater.length} water, land: ${hasLand ? 'yes' : 'no'}`);
+        if (Array.isArray(this._basemapLand) && this._basemapLand.length > 0) {
+            this._landPaths = this._basemapLand
+                .filter(coords => coords && coords.length >= 6)
+                .map(coords => {
+                    const path = new Path2D();
+                    path.moveTo(coords[0], coords[1]);
+                    for (let i = 2; i < coords.length; i += 2) {
+                        path.lineTo(coords[i], coords[i + 1]);
+                    }
+                    path.closePath();
+                    return path;
+                });
+        }
+
+        // Pre-create Path2D objects for roads grouped by tier (for efficient rendering)
+        // Roads are still in R-tree for culling, but we also keep full paths for when zoomed out
+        this._roadPathsByTier = new Map();
+        for (const road of roads) {
+            const tier = road.tier;
+            if (!this._roadPathsByTier.has(tier)) {
+                this._roadPathsByTier.set(tier, new Path2D());
+            }
+            const path = this._roadPathsByTier.get(tier);
+            const coords = road.coords;
+            path.moveTo(coords[0], coords[1]);
+            for (let i = 2; i < coords.length; i += 2) {
+                path.lineTo(coords[i], coords[i + 1]);
+            }
+        }
+
+        const landCount = this._landPaths ? this._landPaths.length : 0;
+        console.log(`Basemap loaded: ${roads.length} roads, ${this._basemapParks.length} parks, ${this._basemapWater.length} water, land: ${landCount} polygons`);
         this._scheduleRender();
     }
 
@@ -798,24 +832,22 @@ export class SFParkMap {
         ctx.fillStyle = WATER_FILL;
         ctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-        // 2. Draw land polygon (SF peninsula) on top of water background
-        if (this._basemapLand && this._basemapLand.length >= 6) {
-            const landCoords = this._basemapLand; // Int32Array [qx,qy,qx,qy,...]
+        // 2. Draw land polygons (SF mainland + islands) on top of water background
+        // Uses pre-created Path2D objects with canvas transform (much faster than per-point math)
+        if (this._landPaths && this._landPaths.length > 0) {
+            ctx.save();
             ctx.fillStyle = '#f5f5f5'; // Light gray for land
-            ctx.beginPath();
-            ctx.moveTo(qt.offsetX + landCoords[0] * qt.scale, qt.offsetY + landCoords[1] * qt.scale);
-            for (let i = 2; i < landCoords.length; i += 2) {
-                ctx.lineTo(qt.offsetX + landCoords[i] * qt.scale, qt.offsetY + landCoords[i + 1] * qt.scale);
+            // Apply transform: screenX = offsetX + quantizedX * scale
+            ctx.transform(qt.scale, 0, 0, qt.scale, qt.offsetX, qt.offsetY);
+            for (const path of this._landPaths) {
+                ctx.fill(path);
             }
-            ctx.closePath();
-            ctx.fill();
+            ctx.restore();
         }
 
         // 3. Draw water bodies (lakes, bays, etc.) on top of land
         if (this._basemapWater && this._basemapWater.length > 0) {
             ctx.fillStyle = WATER_FILL;
-            ctx.strokeStyle = WATER_STROKE;
-            ctx.lineWidth = 1;
 
             for (const water of this._basemapWater) {
                 // Skip if outside bounds (bounds are in quantized space)
@@ -830,15 +862,12 @@ export class SFParkMap {
                 }
                 ctx.closePath();
                 ctx.fill();
-                ctx.stroke();
             }
         }
 
         // 4. Draw parks
         if (this._basemapParks && this._basemapParks.length > 0) {
             ctx.fillStyle = PARK_FILL;
-            ctx.strokeStyle = PARK_STROKE;
-            ctx.lineWidth = 1;
 
             for (const park of this._basemapParks) {
                 if (park.maxX < bounds.minX || park.minX > bounds.maxX ||
@@ -852,53 +881,36 @@ export class SFParkMap {
                 }
                 ctx.closePath();
                 ctx.fill();
-                ctx.stroke();
             }
         }
 
-        // 5. Draw roads (on top)
-        if (!this._basemapRoads || this._basemapRoads.length === 0) return;
-
-        const visible = this._basemapRoadTree.search(bounds);
-        if (visible.length === 0) return;
-
-        // Group by tier for efficient batching
-        const byTier = new Map();
-        for (const road of visible) {
-            const tier = road.tier;
-            if (!byTier.has(tier)) byTier.set(tier, []);
-            byTier.get(tier).push(road);
-        }
+        // 5. Draw roads (on top) using pre-cached Path2D objects
+        if (!this._roadPathsByTier || this._roadPathsByTier.size === 0) return;
 
         // Zoom-based line width scaling
         const zoomScale = Math.pow(2, (zoom - 14) / 2);
 
+        ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
+        // Apply transform for quantized coords
+        ctx.transform(qt.scale, 0, 0, qt.scale, qt.offsetX, qt.offsetY);
 
         // Draw in reverse order (residential first, motorways on top)
         for (let tier = 6; tier >= 1; tier--) {
-            const roads = byTier.get(tier);
-            if (!roads) continue;
+            const path = this._roadPathsByTier.get(tier);
+            if (!path) continue;
 
             const [baseWidth, color] = ROAD_STYLES[tier];
-            const width = Math.max(1, baseWidth * zoomScale);
+            // Line width needs to be scaled inversely since we're in transformed coords
+            const width = Math.max(1, baseWidth * zoomScale) / qt.scale;
 
             ctx.strokeStyle = color;
             ctx.lineWidth = width;
-            ctx.beginPath();
-
-            for (const road of roads) {
-                const coords = road.coords; // Int32Array [qx,qy,qx,qy,...]
-                ctx.moveTo(qt.offsetX + coords[0] * qt.scale, qt.offsetY + coords[1] * qt.scale);
-
-                for (let i = 2; i < coords.length; i += 2) {
-                    ctx.lineTo(qt.offsetX + coords[i] * qt.scale, qt.offsetY + coords[i + 1] * qt.scale);
-                }
-            }
-
-            ctx.stroke();
+            ctx.stroke(path);
         }
+
+        ctx.restore();
     }
 
     _renderUserMarker(ctx) {

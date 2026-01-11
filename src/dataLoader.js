@@ -20,8 +20,8 @@ export class DataLoader {
         // Expected data format versions (must match server-side)
         // Version 4: int32 quantized coordinates for all data
         this.EXPECTED_DATA_VERSION = 4;
-        // Version 4: added TI/YBI to land polygon, filtered Marin roads
-        this.EXPECTED_BASEMAP_VERSION = 4;
+        // Version 5: multiple land polygons from OSM boundary (SF mainland + TI/YBI)
+        this.EXPECTED_BASEMAP_VERSION = 5;
 
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses
@@ -314,13 +314,15 @@ export class DataLoader {
             r: decodeFeatures(data.r),
             p: decodeFeatures(data.p),
             w: decodeFeatures(data.w),
-            // Decode land polygon for fill-invert coastline
-            land: data.land ? this.decodeCoords(data.land) : null
+            // Decode land polygons for fill-invert coastline (array of polygons: SF mainland, TI, YBI)
+            land: Array.isArray(data.land)
+                ? data.land.map(poly => this.decodeCoords(poly))
+                : null
         };
 
         __PERF__ && console.timeEnd('⏱ basemap:decode');
         __PERF__ && console.timeEnd('⏱ basemap:total');
-        console.log(`  Basemap: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water, land: ${decoded.land ? 'yes' : 'no'}`);
+        console.log(`  Basemap: ${decoded.r?.length || 0} roads, ${decoded.p?.length || 0} parks, ${decoded.w?.length || 0} water, land: ${decoded.land?.length || 0} polygons`);
 
         return decoded;
     }

@@ -12,7 +12,9 @@ package process
 import (
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"regexp"
 	"strconv"
@@ -933,13 +935,13 @@ type BasemapFeature struct {
 }
 
 // BasemapOutput is the output format for the basemap
-// Version 3: int32 quantized coords + SF land polygon for fill-invert coastline
+// Version 5: multiple land polygons (SF mainland + TI/YBI) from OSM boundary
 type BasemapOutput struct {
 	Version int              `json:"v"`
 	Roads   []BasemapFeature `json:"r"`           // road linestrings
 	Parks   []BasemapFeature `json:"p,omitempty"` // park polygons
 	Water   []BasemapFeature `json:"w,omitempty"` // water polygons/coastlines
-	Land    string           `json:"land"`        // SF land polygon for fill-invert (int32 quantized)
+	Land    []string         `json:"land"`        // SF land polygons for fill-invert (int32 quantized)
 }
 
 // Quantization parameters for SF area
@@ -951,68 +953,6 @@ const (
 	quantOriginY = 98.0
 	quantScale   = float64(1 << 24) // 16,777,216
 )
-
-// GetSFLandPolygon returns a simplified polygon of the SF peninsula
-// Used for fill-invert coastline rendering: fill canvas with water, draw land on top
-// Coordinates are simplified to ~50 points for the visible SF area
-func GetSFLandPolygon() string {
-	// Simplified SF peninsula boundary (lat, lng pairs)
-	// Traced from OSM coastline, simplified to key points
-	// Covers visible area plus small buffer
-	sfBoundary := [][]float64{
-		// Start at NW corner (Presidio area), go clockwise
-		{-122.530, 37.810}, // NW - Ocean Beach north
-		{-122.510, 37.820}, // Presidio coast
-		{-122.485, 37.830}, // Golden Gate
-		{-122.475, 37.832}, // Fort Point
-		{-122.460, 37.830}, // Crissy Field
-		{-122.440, 37.810}, // Marina
-		{-122.420, 37.808}, // Fort Mason
-		{-122.405, 37.808}, // Aquatic Park
-		{-122.395, 37.807}, // Fisherman's Wharf
-		{-122.380, 37.808}, // Pier 39
-		{-122.360, 37.810}, // Embarcadero N
-		// Treasure Island / Yerba Buena Island (bump out east)
-		{-122.355, 37.805}, // Bay Bridge approach
-		{-122.365, 37.802}, // YBI west
-		{-122.355, 37.800}, // YBI south
-		{-122.348, 37.805}, // YBI east
-		{-122.355, 37.812}, // Between YBI and TI
-		{-122.375, 37.818}, // TI west
-		{-122.372, 37.827}, // TI north
-		{-122.358, 37.825}, // TI NE
-		{-122.350, 37.818}, // TI east
-		{-122.355, 37.810}, // TI SE, back towards SF
-		// Back to SF waterfront
-		{-122.375, 37.798}, // Bay Bridge SF side
-		{-122.385, 37.792}, // Ferry Building area
-		{-122.388, 37.785}, // South Beach
-		{-122.390, 37.775}, // AT&T Park area
-		{-122.385, 37.765}, // Mission Bay
-		{-122.380, 37.750}, // Potrero coast
-		{-122.375, 37.735}, // Hunters Point N
-		{-122.370, 37.720}, // Hunters Point
-		{-122.380, 37.710}, // Candlestick
-		{-122.400, 37.705}, // SE corner
-		{-122.470, 37.705}, // Southern border (Daly City area)
-		{-122.505, 37.710}, // SW area
-		{-122.510, 37.720}, // Lake Merced area
-		{-122.505, 37.735}, // Ocean Beach S
-		{-122.510, 37.760}, // Ocean Beach mid
-		{-122.515, 37.780}, // Ocean Beach N
-		{-122.520, 37.795}, // Lands End
-		{-122.530, 37.810}, // Close polygon
-	}
-
-	// Convert to world coords and encode
-	worldCoords := make([][]float64, len(sfBoundary))
-	for i, coord := range sfBoundary {
-		x, y := latLngToWorld(coord[1], coord[0]) // (lat, lng)
-		worldCoords[i] = []float64{x, y}
-	}
-
-	return encodeCoords(worldCoords)
-}
 
 // Highway type to numeric tier mapping (lower = more important = rendered thicker)
 var highwayTier = map[string]int{
@@ -1111,4 +1051,552 @@ func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []Bas
 	}
 
 	return roads, parks, water, nil
+}
+
+// ProcessTIGERBoundary converts Census TIGER GeoJSON to encoded land polygons
+func ProcessTIGERBoundary(input *fetch.TIGERResponse) ([]string, error) {
+	if input == nil || len(input.Features) == 0 {
+		return nil, fmt.Errorf("no TIGER features")
+	}
+
+	var result []string
+
+	for _, feature := range input.Features {
+		geomType := feature.Geometry.Type
+
+		if geomType == "MultiPolygon" {
+			// Parse [[[lng,lat], ...], ...] for each polygon
+			var multiPoly [][][][]float64
+			if err := json.Unmarshal(feature.Geometry.Coordinates, &multiPoly); err != nil {
+				return nil, fmt.Errorf("failed to parse MultiPolygon: %w", err)
+			}
+
+			for i, poly := range multiPoly {
+				if len(poly) == 0 || len(poly[0]) < 3 {
+					continue
+				}
+				// Use outer ring only (first ring)
+				ring := poly[0]
+				log.Printf("  Polygon %d: %d coordinates", i, len(ring))
+
+				// Convert [lng, lat] to world coords
+				worldCoords := make([][]float64, len(ring))
+				for j, coord := range ring {
+					lng, lat := coord[0], coord[1]
+					x, y := latLngToWorld(lat, lng)
+					worldCoords[j] = []float64{x, y}
+				}
+
+				encoded := encodeCoords(worldCoords)
+				result = append(result, encoded)
+			}
+		} else if geomType == "Polygon" {
+			var poly [][][]float64
+			if err := json.Unmarshal(feature.Geometry.Coordinates, &poly); err != nil {
+				return nil, fmt.Errorf("failed to parse Polygon: %w", err)
+			}
+
+			if len(poly) > 0 && len(poly[0]) >= 3 {
+				ring := poly[0]
+				log.Printf("  Polygon: %d coordinates", len(ring))
+
+				worldCoords := make([][]float64, len(ring))
+				for j, coord := range ring {
+					lng, lat := coord[0], coord[1]
+					x, y := latLngToWorld(lat, lng)
+					worldCoords[j] = []float64{x, y}
+				}
+
+				encoded := encodeCoords(worldCoords)
+				result = append(result, encoded)
+			}
+		}
+	}
+
+	if len(result) == 0 {
+		return nil, fmt.Errorf("no valid polygons in TIGER data")
+	}
+
+	return result, nil
+}
+
+// SF coastline bounding box - filter out elements outside this
+const (
+	sfCoastMinLat = 37.65 // Just south of Fort Funston
+	sfCoastMaxLat = 37.85 // Just north of Golden Gate
+	sfCoastMinLon = -122.55
+	sfCoastMaxLon = -122.33
+)
+
+// ProcessOSMCoastline converts OSM coastline data to SF land polygons
+// Returns encoded polygons: [0] = SF mainland, [1] = TI/YBI (if present)
+// The mainland polygon is assembled from open coastline ways and closed with the southern county border
+func ProcessOSMCoastline(input *fetch.OverpassResponse) ([]string, error) {
+	if input == nil || len(input.Elements) == 0 {
+		return nil, fmt.Errorf("no coastline elements")
+	}
+
+	// Separate closed ways (islands) from open ways (mainland coastline)
+	// Filter to SF bounds only
+	var closedWays [][]fetch.OSMNode
+	var openWays [][]fetch.OSMNode
+
+	for _, elem := range input.Elements {
+		if elem.Type != "way" || len(elem.Geometry) < 2 {
+			continue
+		}
+
+		geom := elem.Geometry
+
+		// Check if any node is within SF bounds
+		inBounds := false
+		for _, n := range geom {
+			if n.Lat >= sfCoastMinLat && n.Lat <= sfCoastMaxLat &&
+				n.Lon >= sfCoastMinLon && n.Lon <= sfCoastMaxLon {
+				inBounds = true
+				break
+			}
+		}
+		if !inBounds {
+			continue // Skip ways entirely outside SF
+		}
+
+		// Check if closed (start == end)
+		if nodesEqual(geom[0], geom[len(geom)-1]) {
+			closedWays = append(closedWays, geom)
+		} else {
+			openWays = append(openWays, geom)
+		}
+	}
+
+	log.Printf("  Coastline: %d open ways, %d closed ways", len(openWays), len(closedWays))
+
+	// Assemble open ways into connected chains
+	chains := assembleChains(openWays)
+	log.Printf("  Assembled %d chains from open ways", len(chains))
+
+	// Find the main SF coastline chain (largest chain with lat range covering most of SF)
+	var mainChain []fetch.OSMNode
+	var mainMinLat, mainMaxLat float64
+
+	// Log all chains for debugging
+	for i, chain := range chains {
+		var minLat, maxLat float64 = 90, -90
+		var minLon, maxLon float64 = 180, -180
+		for _, n := range chain {
+			if n.Lat < minLat {
+				minLat = n.Lat
+			}
+			if n.Lat > maxLat {
+				maxLat = n.Lat
+			}
+			if n.Lon < minLon {
+				minLon = n.Lon
+			}
+			if n.Lon > maxLon {
+				maxLon = n.Lon
+			}
+		}
+		log.Printf("    Chain %d: %d nodes, lat [%.4f, %.4f], lon [%.4f, %.4f]",
+			i, len(chain), minLat, maxLat, minLon, maxLon)
+
+		// Main coastline should:
+		// - Span from around Fort Funston (37.66) to Financial District (37.81)
+		// - Be the largest such chain
+		if len(chain) > len(mainChain) && maxLat-minLat > 0.1 && minLat < 37.72 && maxLat > 37.78 {
+			mainChain = chain
+			mainMinLat = minLat
+			mainMaxLat = maxLat
+		}
+	}
+
+	if mainChain == nil {
+		return nil, fmt.Errorf("could not find main SF coastline chain")
+	}
+
+	log.Printf("  Main chain: %d nodes, lat range [%.4f, %.4f]",
+		len(mainChain), mainMinLat, mainMaxLat)
+
+	// Close the main chain with the southern county border
+	// The southern border is roughly at lat 37.708, connecting the two endpoints
+	closedMainland := closeWithSouthernBorder(mainChain)
+	log.Printf("  Closed mainland polygon: %d nodes", len(closedMainland))
+
+	// Find TI/YBI (largest closed polygon in the right location)
+	var tiYbi []fetch.OSMNode
+	for _, closed := range closedWays {
+		if len(closed) < 100 { // TI/YBI should have many nodes
+			continue
+		}
+		// Check if it's in the TI/YBI area (lon around -122.37, lat around 37.82)
+		var avgLon, avgLat float64
+		for _, n := range closed {
+			avgLon += n.Lon
+			avgLat += n.Lat
+		}
+		avgLon /= float64(len(closed))
+		avgLat /= float64(len(closed))
+
+		if avgLon > -122.40 && avgLon < -122.35 && avgLat > 37.80 && avgLat < 37.84 {
+			tiYbi = closed
+			break
+		}
+	}
+
+	// Encode polygons
+	var result []string
+
+	// Simplification epsilon in degrees (~22 meters, good balance of detail vs size)
+	const simplifyEpsilon = 0.0002
+
+	// Encode mainland - simplify, ensure clockwise winding for canvas fill
+	mainland := ensureClockwise(closedMainland)
+	simplifiedMainland := douglasPeucker(mainland, simplifyEpsilon)
+	log.Printf("  Simplified mainland: %d -> %d points (%.1f%% reduction)",
+		len(mainland), len(simplifiedMainland),
+		100*(1-float64(len(simplifiedMainland))/float64(len(mainland))))
+
+	worldCoords := make([][]float64, len(simplifiedMainland))
+	for i, n := range simplifiedMainland {
+		x, y := latLngToWorld(n.Lat, n.Lon)
+		worldCoords[i] = []float64{x, y}
+	}
+	result = append(result, encodeCoords(worldCoords))
+
+	// Encode TI/YBI if found
+	if tiYbi != nil {
+		island := ensureClockwise(tiYbi)
+		simplifiedIsland := douglasPeucker(island, simplifyEpsilon)
+		log.Printf("  Simplified TI/YBI: %d -> %d points (%.1f%% reduction)",
+			len(island), len(simplifiedIsland),
+			100*(1-float64(len(simplifiedIsland))/float64(len(island))))
+
+		islandCoords := make([][]float64, len(simplifiedIsland))
+		for i, n := range simplifiedIsland {
+			x, y := latLngToWorld(n.Lat, n.Lon)
+			islandCoords[i] = []float64{x, y}
+		}
+		result = append(result, encodeCoords(islandCoords))
+	}
+
+	return result, nil
+}
+
+// assembleChains connects open ways into connected chains by matching endpoints
+func assembleChains(ways [][]fetch.OSMNode) [][]fetch.OSMNode {
+	if len(ways) == 0 {
+		return nil
+	}
+
+	// Build endpoint index for fast lookup
+	type wayEnd struct {
+		wayIdx int
+		isEnd  bool // true = end of way, false = start of way
+	}
+	endpointIndex := make(map[string][]wayEnd)
+
+	nodeKey := func(n fetch.OSMNode) string {
+		return fmt.Sprintf("%.5f,%.5f", n.Lon, n.Lat)
+	}
+
+	for i, way := range ways {
+		if len(way) < 2 {
+			continue
+		}
+		startKey := nodeKey(way[0])
+		endKey := nodeKey(way[len(way)-1])
+		endpointIndex[startKey] = append(endpointIndex[startKey], wayEnd{i, false})
+		endpointIndex[endKey] = append(endpointIndex[endKey], wayEnd{i, true})
+	}
+
+	used := make(map[int]bool)
+	var chains [][]fetch.OSMNode
+
+	for startIdx := 0; startIdx < len(ways); startIdx++ {
+		if used[startIdx] || len(ways[startIdx]) < 2 {
+			continue
+		}
+
+		chain := append([]fetch.OSMNode{}, ways[startIdx]...)
+		used[startIdx] = true
+
+		// Extend chain in both directions
+		changed := true
+		for changed {
+			changed = false
+
+			// Try to extend from chain end
+			endKey := nodeKey(chain[len(chain)-1])
+			for _, we := range endpointIndex[endKey] {
+				if used[we.wayIdx] {
+					continue
+				}
+				way := ways[we.wayIdx]
+				if we.isEnd {
+					// Their end matches our end, reverse and append
+					chain = append(chain, reverseNodes(way[:len(way)-1])...)
+				} else {
+					// Their start matches our end, append without first node
+					chain = append(chain, way[1:]...)
+				}
+				used[we.wayIdx] = true
+				changed = true
+				break
+			}
+
+			if changed {
+				continue
+			}
+
+			// Try to extend from chain start
+			startKey := nodeKey(chain[0])
+			for _, we := range endpointIndex[startKey] {
+				if used[we.wayIdx] {
+					continue
+				}
+				way := ways[we.wayIdx]
+				if we.isEnd {
+					// Their end matches our start, prepend
+					chain = append(way[:len(way)-1], chain...)
+				} else {
+					// Their start matches our start, reverse and prepend
+					chain = append(reverseNodes(way)[1:], chain...)
+				}
+				used[we.wayIdx] = true
+				changed = true
+				break
+			}
+		}
+
+		if len(chain) >= 10 { // Only keep significant chains
+			chains = append(chains, chain)
+		}
+	}
+
+	return chains
+}
+
+// closeWithSouthernBorder closes an open coastline polygon by connecting endpoints
+// with the southern county border (approximately lat 37.708)
+func closeWithSouthernBorder(chain []fetch.OSMNode) []fetch.OSMNode {
+	if len(chain) < 3 {
+		return chain
+	}
+
+	start := chain[0]
+	end := chain[len(chain)-1]
+
+	// The southern county border runs roughly from (-122.38, 37.708) to (-122.50, 37.708)
+	// We'll connect our endpoints through this border
+	const borderLat = 37.708
+
+	result := append([]fetch.OSMNode{}, chain...)
+
+	// If endpoints are already close, just close directly
+	dist := math.Sqrt(math.Pow(start.Lat-end.Lat, 2) + math.Pow(start.Lon-end.Lon, 2))
+	if dist < 0.01 {
+		result = append(result, start)
+		return result
+	}
+
+	// Add intermediate points along the southern border to create a smooth closure
+	// Go from end point down to border, across, then up to start point
+	if end.Lat > borderLat {
+		// Add point directly south of end
+		result = append(result, fetch.OSMNode{Lat: borderLat, Lon: end.Lon})
+	}
+
+	// Add point directly south of start
+	if start.Lat > borderLat {
+		result = append(result, fetch.OSMNode{Lat: borderLat, Lon: start.Lon})
+	}
+
+	// Close the polygon
+	result = append(result, start)
+
+	return result
+}
+
+// ensureClockwise ensures polygon has clockwise winding order for canvas fill
+func ensureClockwise(nodes []fetch.OSMNode) []fetch.OSMNode {
+	area := signedArea(nodes)
+	if area > 0 {
+		// Counterclockwise, need to reverse
+		return reverseNodes(nodes)
+	}
+	return nodes
+}
+
+// isFarallonIslands returns true if polygon is the Farallon Islands (far west of SF)
+func isFarallonIslands(nodes []fetch.OSMNode) bool {
+	if len(nodes) == 0 {
+		return false
+	}
+	// Farallons are around lon -123.0 to -123.1, SF is around -122.3 to -122.5
+	for _, n := range nodes {
+		if n.Lon > -122.9 {
+			return false // Has points east of Farallons, not them
+		}
+	}
+	return true
+}
+
+// assemblePolygons connects way segments into closed polygons
+func assemblePolygons(ways [][]fetch.OSMNode) [][]fetch.OSMNode {
+	if len(ways) == 0 {
+		return nil
+	}
+
+	// Each way that's already closed is its own polygon
+	var polygons [][]fetch.OSMNode
+	var openWays [][]fetch.OSMNode
+
+	for _, way := range ways {
+		if len(way) < 2 {
+			continue
+		}
+		// Check if way is closed (first == last) - use tolerance for floating point
+		if nodesEqual(way[0], way[len(way)-1]) {
+			polygons = append(polygons, way)
+		} else {
+			openWays = append(openWays, way)
+		}
+	}
+
+	// Try to connect open ways into closed polygons
+	for len(openWays) > 0 {
+		current := openWays[0]
+		openWays = openWays[1:]
+		changed := true
+
+		for changed {
+			changed = false
+			for i := 0; i < len(openWays); i++ {
+				candidate := openWays[i]
+
+				// Try to connect: current end -> candidate start
+				if nodesEqual(current[len(current)-1], candidate[0]) {
+					current = append(current, candidate[1:]...)
+					openWays = append(openWays[:i], openWays[i+1:]...)
+					changed = true
+					break
+				}
+				// Try to connect: current end -> candidate end (reverse candidate)
+				if nodesEqual(current[len(current)-1], candidate[len(candidate)-1]) {
+					current = append(current, reverseNodes(candidate[:len(candidate)-1])...)
+					openWays = append(openWays[:i], openWays[i+1:]...)
+					changed = true
+					break
+				}
+				// Try to connect: candidate end -> current start
+				if nodesEqual(candidate[len(candidate)-1], current[0]) {
+					current = append(candidate, current[1:]...)
+					openWays = append(openWays[:i], openWays[i+1:]...)
+					changed = true
+					break
+				}
+				// Try to connect: candidate start -> current start (reverse candidate)
+				if nodesEqual(candidate[0], current[0]) {
+					current = append(reverseNodes(candidate), current[1:]...)
+					openWays = append(openWays[:i], openWays[i+1:]...)
+					changed = true
+					break
+				}
+			}
+		}
+
+		// Check if we closed the polygon
+		if len(current) >= 3 && nodesEqual(current[0], current[len(current)-1]) {
+			polygons = append(polygons, current)
+		} else if len(current) >= 3 {
+			// Force close if almost closed (within ~100m)
+			dist := math.Sqrt(math.Pow(current[0].Lat-current[len(current)-1].Lat, 2) +
+				math.Pow(current[0].Lon-current[len(current)-1].Lon, 2))
+			if dist < 0.001 {
+				current = append(current, current[0])
+				polygons = append(polygons, current)
+			}
+		}
+	}
+
+	return polygons
+}
+
+func nodesEqual(a, b fetch.OSMNode) bool {
+	return math.Abs(a.Lat-b.Lat) < 0.000001 && math.Abs(a.Lon-b.Lon) < 0.000001
+}
+
+func reverseNodes(nodes []fetch.OSMNode) []fetch.OSMNode {
+	result := make([]fetch.OSMNode, len(nodes))
+	for i, n := range nodes {
+		result[len(nodes)-1-i] = n
+	}
+	return result
+}
+
+// signedArea calculates the signed area of a polygon using the shoelace formula
+// Positive = counterclockwise, Negative = clockwise
+func signedArea(nodes []fetch.OSMNode) float64 {
+	if len(nodes) < 3 {
+		return 0
+	}
+	var area float64
+	for i := 0; i < len(nodes); i++ {
+		j := (i + 1) % len(nodes)
+		area += nodes[i].Lon * nodes[j].Lat
+		area -= nodes[j].Lon * nodes[i].Lat
+	}
+	return area / 2
+}
+
+// douglasPeucker simplifies a polygon using the Douglas-Peucker algorithm
+func douglasPeucker(points []fetch.OSMNode, epsilon float64) []fetch.OSMNode {
+	if len(points) <= 2 {
+		return points
+	}
+
+	// Find point with max distance from line between first and last
+	maxDist := 0.0
+	maxIdx := 0
+
+	first := points[0]
+	last := points[len(points)-1]
+
+	for i := 1; i < len(points)-1; i++ {
+		dist := perpendicularDistance(points[i], first, last)
+		if dist > maxDist {
+			maxDist = dist
+			maxIdx = i
+		}
+	}
+
+	// If max distance > epsilon, recursively simplify
+	if maxDist > epsilon {
+		left := douglasPeucker(points[:maxIdx+1], epsilon)
+		right := douglasPeucker(points[maxIdx:], epsilon)
+		return append(left[:len(left)-1], right...)
+	}
+
+	// Below threshold: return just endpoints
+	return []fetch.OSMNode{first, last}
+}
+
+// perpendicularDistance calculates distance from point to line segment
+func perpendicularDistance(point, lineStart, lineEnd fetch.OSMNode) float64 {
+	dx := lineEnd.Lon - lineStart.Lon
+	dy := lineEnd.Lat - lineStart.Lat
+
+	// Line length squared
+	lenSq := dx*dx + dy*dy
+	if lenSq == 0 {
+		// Start and end are the same point
+		return math.Sqrt(math.Pow(point.Lon-lineStart.Lon, 2) + math.Pow(point.Lat-lineStart.Lat, 2))
+	}
+
+	// Project point onto line, clamped to segment
+	t := math.Max(0, math.Min(1, ((point.Lon-lineStart.Lon)*dx+(point.Lat-lineStart.Lat)*dy)/lenSq))
+	projLon := lineStart.Lon + t*dx
+	projLat := lineStart.Lat + t*dy
+
+	return math.Sqrt(math.Pow(point.Lon-projLon, 2) + math.Pow(point.Lat-projLat, 2))
 }
