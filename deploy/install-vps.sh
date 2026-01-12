@@ -25,9 +25,8 @@ chmod -R ga+r "$APP_DIR/www"
 # Generate nginx config using sandbox paths
 # webapp-deploy-receiver will fix $APP_DIR/ -> actual path after sandbox exits
 #
-# Brotli support: nginx must have ngx_brotli module installed
-# Install on Debian/Ubuntu: apt install libnginx-mod-http-brotli-static
-# If brotli_static is not available, it's silently ignored and gzip_static is used
+# Brotli: Client requests .br files directly, nginx serves with Content-Encoding: br.
+# Browser auto-decompresses. Legacy .json endpoints kept for backwards compatibility.
 cat > $APP_DIR/nginx.conf <<EOF
 # SF Park nginx config
 # Included by vhost via: include /opt/apps/*/*/nginx.conf;
@@ -38,13 +37,20 @@ location = /sfpark {
 
 location = /sfpark/data.json {
     alias $APP_DIR/generated/data.json;
-    # Prefer brotli, fallback to gzip (brotli ~20% smaller)
-    # brotli_static on;  # TODO: enable once .br files are deployed
     gzip_static on;
     add_header Cache-Control "no-cache";
     etag on;
-    gzip on;
-    gzip_types application/json;
+    add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, OPTIONS";
+    add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
+}
+
+location = /sfpark/data.json.br {
+    alias $APP_DIR/generated/data.json.br;
+    add_header Content-Encoding br always;
+    add_header Content-Type application/json always;
+    add_header Cache-Control "no-cache";
+    etag on;
     add_header Access-Control-Allow-Origin "*";
     add_header Access-Control-Allow-Methods "GET, OPTIONS";
     add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
@@ -52,13 +58,20 @@ location = /sfpark/data.json {
 
 location = /sfpark/data-basemap.json {
     alias $APP_DIR/generated/data-basemap.json;
-    # Prefer brotli, fallback to gzip (brotli ~20% smaller)
-    # brotli_static on;  # TODO: enable once .br files are deployed
     gzip_static on;
-    add_header Cache-Control "no-cache";  # etag-only caching
+    add_header Cache-Control "no-cache";
     etag on;
-    gzip on;
-    gzip_types application/json;
+    add_header Access-Control-Allow-Origin "*";
+    add_header Access-Control-Allow-Methods "GET, OPTIONS";
+    add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
+}
+
+location = /sfpark/data-basemap.json.br {
+    alias $APP_DIR/generated/data-basemap.json.br;
+    add_header Content-Encoding br always;
+    add_header Content-Type application/json always;
+    add_header Cache-Control "no-cache";
+    etag on;
     add_header Access-Control-Allow-Origin "*";
     add_header Access-Control-Allow-Methods "GET, OPTIONS";
     add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";
@@ -66,12 +79,9 @@ location = /sfpark/data-basemap.json {
 
 location /sfpark/ {
     alias $APP_DIR/www/;
-    # brotli_static on;  # TODO: enable once .br files are deployed
     gzip_static on;
     add_header Cache-Control "no-cache";
     etag on;
-    gzip on;
-    gzip_types application/json text/css application/javascript;
     add_header Access-Control-Allow-Origin "*";
     add_header Access-Control-Allow-Methods "GET, OPTIONS";
     add_header Access-Control-Allow-Headers "Content-Type, If-None-Match";

@@ -3,8 +3,9 @@
  * Initializes the map, geolocation, data loading, and UI components
  *
  * WebGL rendering backend:
- * - Add ?webgl=1 to URL to enable experimental WebGL rendering
- * - Falls back to Canvas 2D if WebGL is not supported
+ * - Auto-detects WebGL 2 support and uses it if available
+ * - Override with ?webgl=0 (force Canvas) or ?webgl=1 (force WebGL)
+ * - Falls back to Canvas 2D if WebGL initialization fails
  */
 
 // Performance timing: enable via __PERF__=true in index.html
@@ -18,8 +19,48 @@ import { UIController } from './ui.js';
 import { SmartViewController } from './smartView.js';
 import { showToast } from './utils.js';
 
-// Check URL parameter for WebGL mode
-const useWebGL = new URLSearchParams(window.location.search).get('webgl') === '1';
+/**
+ * Detect WebGL 2 support
+ * @returns {boolean} True if WebGL 2 is supported
+ */
+function detectWebGL2() {
+    try {
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl2');
+        return gl !== null;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Determine which renderer to use based on support and URL override
+ * @returns {{useWebGL: boolean, reason: string}}
+ */
+function selectRenderer() {
+    const params = new URLSearchParams(window.location.search);
+    const webglParam = params.get('webgl');
+
+    // Explicit override via URL param
+    if (webglParam === '0') {
+        return { useWebGL: false, reason: 'disabled via URL' };
+    }
+    if (webglParam === '1') {
+        return { useWebGL: true, reason: 'enabled via URL' };
+    }
+
+    // Auto-detect
+    const supported = detectWebGL2();
+    return {
+        useWebGL: supported,
+        reason: supported ? 'auto-detected' : 'not supported'
+    };
+}
+
+const rendererSelection = selectRenderer();
+let useWebGL = rendererSelection.useWebGL;
+let rendererReason = rendererSelection.reason;
+let actualRenderer = null; // Set after initialization
 
 // Application state
 const app = {
@@ -39,7 +80,7 @@ async function init() {
         __PERF__ && console.time('⏱ app:total');
         __PERF__ && console.time('⏱ app:init');
 
-        // Initialize map (use WebGL if ?webgl=1 in URL)
+        // Initialize map (auto-detect WebGL or use URL override)
         __PERF__ && console.time('⏱ map:init');
         const container = document.getElementById('map');
         const MapClass = useWebGL ? SFParkMapWebGL : SFParkMap;
@@ -49,7 +90,8 @@ async function init() {
                 center: { lat: 37.7749, lng: -122.4194 },
                 zoom: 13
             });
-            console.log(`Map initialized with ${useWebGL ? 'WebGL' : 'Canvas 2D'} renderer`);
+            actualRenderer = useWebGL ? 'webgl' : 'canvas';
+            console.log(`Map initialized with ${actualRenderer === 'webgl' ? 'WebGL' : 'Canvas 2D'} renderer (${rendererReason})`);
         } catch (e) {
             // Fall back to Canvas 2D if WebGL fails
             if (useWebGL) {
@@ -58,6 +100,8 @@ async function init() {
                     center: { lat: 37.7749, lng: -122.4194 },
                     zoom: 13
                 });
+                actualRenderer = 'canvas';
+                rendererReason = 'WebGL init failed';
                 console.log('Map initialized with Canvas 2D renderer (fallback)');
             } else {
                 throw e;
@@ -120,6 +164,9 @@ async function init() {
         // Set up network status monitoring
         setupNetworkMonitoring();
 
+        // Initialize renderer indicator
+        initRendererIndicator();
+
         // Update last update time
         app.uiController.updateLastUpdateTime();
 
@@ -167,6 +214,27 @@ async function init() {
 }
 
 /**
+ * Initialize renderer indicator UI
+ */
+function initRendererIndicator() {
+    const indicator = document.getElementById('renderer-indicator');
+    if (!indicator) return;
+
+    const isWebGL = actualRenderer === 'webgl';
+    const otherRenderer = isWebGL ? 'Canvas' : 'WebGL';
+
+    indicator.innerHTML = `
+        <span class="renderer-name">${isWebGL ? 'WebGL' : 'Canvas'}</span>
+        <span class="renderer-switch">→ ${otherRenderer}</span>
+    `;
+    indicator.title = `Currently using ${isWebGL ? 'WebGL 2' : 'Canvas 2D'} renderer (${rendererReason}). Click to switch to ${otherRenderer}.`;
+
+    indicator.addEventListener('click', () => {
+        switchRenderer(isWebGL ? 'canvas' : 'webgl');
+    });
+}
+
+/**
  * Set up network status monitoring
  */
 function setupNetworkMonitoring() {
@@ -188,5 +256,33 @@ if (document.readyState === 'loading') {
     init();
 }
 
+/**
+ * Get current renderer information
+ * @returns {{renderer: string, reason: string, webgl2Supported: boolean}}
+ */
+function getRendererInfo() {
+    return {
+        renderer: actualRenderer,
+        reason: rendererReason,
+        webgl2Supported: detectWebGL2()
+    };
+}
+
+/**
+ * Switch to a different renderer by reloading with appropriate URL param
+ * @param {'webgl'|'canvas'} renderer - Target renderer
+ */
+function switchRenderer(renderer) {
+    const url = new URL(window.location.href);
+    if (renderer === 'webgl') {
+        url.searchParams.set('webgl', '1');
+    } else {
+        url.searchParams.set('webgl', '0');
+    }
+    window.location.href = url.toString();
+}
+
 // Export app for debugging in console
 window.sfParkApp = app;
+window.sfParkApp.getRendererInfo = getRendererInfo;
+window.sfParkApp.switchRenderer = switchRenderer;

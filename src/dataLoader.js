@@ -27,8 +27,9 @@ export class DataLoader {
 
         // Pre-processed data endpoint (served by nginx with ETag caching)
         // Browser automatically handles 304 Not Modified responses
-        this.PROXY_URL = '/sfpark/data.json';
-        this.BASEMAP_URL = '/sfpark/data-basemap.json';
+        // Brotli-compressed (~20% smaller than gzip), supported by all modern browsers
+        this.DATA_URL = '/sfpark/data.json.br';
+        this.BASEMAP_URL = '/sfpark/data-basemap.json.br';
 
         // Retry settings
         this.MAX_RETRIES = 3;
@@ -216,17 +217,13 @@ export class DataLoader {
         __PERF__ && console.time('⏱ data:total');
         __PERF__ && console.time('⏱ data:fetch');
 
-        const response = await this.fetchWithTimeout(this.PROXY_URL, 15000);
+        const response = await this.fetchWithTimeout(this.DATA_URL, 15000);
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
-
-        __PERF__ && console.timeEnd('⏱ data:fetch');
-        __PERF__ && console.time('⏱ data:parse');
-
         const data = await response.json();
 
-        __PERF__ && console.timeEnd('⏱ data:parse');
+        __PERF__ && console.timeEnd('⏱ data:fetch');
 
         // Verify data format version matches expected
         const serverVersion = data.v || data.version;

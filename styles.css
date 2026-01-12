@@ -1406,12 +1406,43 @@ body {
     }
 }
 
+/* Renderer indicator */
+.renderer-indicator {
+    position: fixed;
+    bottom: 8px;
+    right: 8px;
+    background: rgba(0, 0, 0, 0.6);
+    color: #fff;
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    z-index: 1000;
+    user-select: none;
+    transition: background-color 0.2s;
+}
+
+.renderer-indicator:hover {
+    background: rgba(0, 0, 0, 0.8);
+}
+
+.renderer-indicator .renderer-name {
+    font-weight: 500;
+}
+
+.renderer-indicator .renderer-switch {
+    opacity: 0.7;
+    margin-left: 4px;
+    font-size: 10px;
+}
+
 /* Print styles */
 @media print {
     .control-panel,
     .recenter-btn,
     .smart-controls,
-    #search-container {
+    #search-container,
+    .renderer-indicator {
         display: none !important;
     }
 
