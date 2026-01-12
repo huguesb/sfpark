@@ -4,6 +4,8 @@
  * Manages layer visibility, data loading, and color functions.
  */
 
+import { showToast } from '../utils.js';
+
 // Day colors (same as layers.js)
 const DAY_COLORS = [
     '#f032e6',  // 0 = Sunday
@@ -95,36 +97,12 @@ export class CustomLayerManager {
      * Show basemap load error notification
      */
     showBasemapError() {
-        // Check for existing notification
-        if (document.getElementById('basemap-error')) {
-            return;
-        }
-
-        const toast = document.createElement('div');
-        toast.id = 'basemap-error';
-        toast.style.cssText = `
-            position: fixed;
-            bottom: 70px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #ff9800;
-            color: white;
-            padding: 10px 20px;
-            border-radius: 6px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-            z-index: 9999;
-            font-family: system-ui, sans-serif;
-            font-size: 13px;
-        `;
-        toast.textContent = 'Map background failed to load';
-        document.body.appendChild(toast);
-
-        // Auto-dismiss after 5 seconds
-        setTimeout(() => {
-            toast.style.opacity = '0';
-            toast.style.transition = 'opacity 0.3s';
-            setTimeout(() => toast.remove(), 300);
-        }, 5000);
+        showToast('Map background failed to load', {
+            type: 'warning',
+            id: 'basemap-error',
+            duration: 5000,
+            position: 'bottom'
+        });
     }
 
     /**

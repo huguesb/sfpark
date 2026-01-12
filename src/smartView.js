@@ -2,6 +2,8 @@
  * Smart view controller for date-aware street sweeping and permit zone filtering
  */
 
+import { setupDropdown } from './utils.js';
+
 export class SmartViewController {
     constructor(map, layerManager, uiController) {
         this.map = map;
@@ -183,41 +185,11 @@ export class SmartViewController {
             this.updateZoneDisplay(savedZone);
         }
 
-        // Set up custom dropdown with fixed positioning to escape overflow container
+        // Set up custom dropdown with fixed positioning using shared utility
         const zoneButton = document.getElementById('rpp-zone-select');
         const zoneDropdown = document.getElementById('rpp-zone-dropdown');
 
-        const positionDropdown = () => {
-            const rect = zoneButton.getBoundingClientRect();
-            zoneDropdown.style.position = 'fixed';
-            zoneDropdown.style.top = `${rect.bottom + 4}px`;
-            zoneDropdown.style.left = `${rect.left}px`;
-            zoneDropdown.style.width = `${rect.width}px`;
-        };
-
-        zoneButton.addEventListener('click', (e) => {
-            e.stopPropagation();
-            if (zoneDropdown.classList.contains('hidden')) {
-                positionDropdown();
-            }
-            zoneDropdown.classList.toggle('hidden');
-        });
-
-        // Reposition on scroll/resize while open
-        const reposition = () => {
-            if (!zoneDropdown.classList.contains('hidden')) {
-                positionDropdown();
-            }
-        };
-        window.addEventListener('scroll', reposition, true);
-        window.addEventListener('resize', reposition);
-
-        // Close dropdown when clicking outside
-        document.addEventListener('click', (e) => {
-            if (!zoneDropdown.contains(e.target) && e.target !== zoneButton) {
-                zoneDropdown.classList.add('hidden');
-            }
-        });
+        setupDropdown(zoneButton, zoneDropdown, { align: 'left' });
 
         // Handle zone option clicks
         zoneDropdown.addEventListener('click', (e) => {
@@ -229,20 +201,6 @@ export class SmartViewController {
                 zoneDropdown.classList.add('hidden');
             }
         });
-
-        // Intercept scroll events inside dropdown to prevent map zoom/pan
-        zoneDropdown.addEventListener('wheel', (e) => {
-            e.stopPropagation();
-        }, { passive: true });
-
-        // Intercept touch events for mobile scrolling
-        zoneDropdown.addEventListener('touchstart', (e) => {
-            e.stopPropagation();
-        }, { passive: true });
-
-        zoneDropdown.addEventListener('touchmove', (e) => {
-            e.stopPropagation();
-        }, { passive: true });
 
         document.getElementById('view-toggle').addEventListener('click', () => {
             this.toggleView();

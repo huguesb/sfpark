@@ -16,6 +16,7 @@ import { CustomLayerManager } from './map/CustomLayerManager.js';
 import { DataLoader } from './dataLoader.js';
 import { UIController } from './ui.js';
 import { SmartViewController } from './smartView.js';
+import { showToast } from './utils.js';
 
 // Check URL parameter for WebGL mode
 const useWebGL = new URLSearchParams(window.location.search).get('webgl') === '1';
@@ -171,50 +172,13 @@ async function init() {
 function setupNetworkMonitoring() {
     window.addEventListener('online', () => {
         console.log('Network connection restored');
-        showNetworkNotification('Back online', 'success');
+        showToast('Back online', { type: 'success' });
     });
 
     window.addEventListener('offline', () => {
         console.log('Network connection lost');
-        showNetworkNotification('No network connection', 'warning');
+        showToast('No network connection', { type: 'warning' });
     });
-}
-
-/**
- * Show network status notification
- * @param {string} message Notification message
- * @param {string} type Notification type (success, warning, error)
- */
-function showNetworkNotification(message, type) {
-    const colors = {
-        success: '#4CAF50',
-        warning: '#ff9800',
-        error: '#f44336'
-    };
-
-    const notification = document.createElement('div');
-    notification.textContent = message;
-    notification.style.cssText = `
-        position: fixed;
-        top: 80px;
-        left: 50%;
-        transform: translateX(-50%);
-        background: ${colors[type] || colors.warning};
-        color: white;
-        padding: 12px 24px;
-        border-radius: 8px;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.2);
-        z-index: 10000;
-        font-size: 14px;
-    `;
-
-    document.body.appendChild(notification);
-
-    setTimeout(() => {
-        notification.style.opacity = '0';
-        notification.style.transition = 'opacity 0.3s';
-        setTimeout(() => notification.remove(), 300);
-    }, 3000);
 }
 
 // Start the application when DOM is ready

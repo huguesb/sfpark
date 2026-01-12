@@ -3,7 +3,7 @@
  * Manages search, layer toggles, filters, popups, and other UI elements
  */
 
-import { buildGeocodingURL, extractUniqueValues } from './utils.js';
+import { buildGeocodingURL, extractUniqueValues, showToast, setupDropdown } from './utils.js';
 
 export class UIController {
     constructor(map, layerManager, geolocation, dataLoader) {
@@ -78,77 +78,8 @@ export class UIController {
             }
         });
 
-        // Position dropdown with fixed positioning to escape container overflow
-        // Right-aligned since controls are at right edge of screen
-        const positionDropdown = () => {
-            const rect = filterBtn.getBoundingClientRect();
-            const viewportHeight = window.innerHeight;
-            const dropdownHeight = 280; // approximate max height
-
-            dropdown.style.position = 'fixed';
-            // Align right edge of dropdown with right edge of button
-            dropdown.style.right = `${window.innerWidth - rect.right}px`;
-            dropdown.style.left = 'auto';
-            dropdown.style.minWidth = `${rect.width}px`;
-
-            // Position above or below based on available space
-            if (rect.bottom + dropdownHeight > viewportHeight && rect.top > dropdownHeight) {
-                // Position above
-                dropdown.style.top = 'auto';
-                dropdown.style.bottom = `${viewportHeight - rect.top + 4}px`;
-            } else {
-                // Position below
-                dropdown.style.top = `${rect.bottom + 4}px`;
-                dropdown.style.bottom = 'auto';
-            }
-        };
-
-        // Toggle dropdown
-        filterBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const willOpen = !dropdown.classList.contains('show');
-            if (willOpen) {
-                positionDropdown();
-            }
-            dropdown.classList.toggle('show', willOpen);
-            filterBtn.classList.toggle('active', willOpen);
-        });
-
-        // Reposition on scroll/resize while open
-        const reposition = () => {
-            if (dropdown.classList.contains('show')) {
-                positionDropdown();
-            }
-        };
-        window.addEventListener('scroll', reposition, true);
-        window.addEventListener('resize', reposition);
-
-        // Close dropdown when clicking outside
-        document.addEventListener('click', (e) => {
-            if (!dropdown.contains(e.target) && e.target !== filterBtn) {
-                dropdown.classList.remove('show');
-                filterBtn.classList.remove('active');
-            }
-        });
-
-        // Prevent dropdown from closing when clicking inside
-        dropdown.addEventListener('click', (e) => {
-            e.stopPropagation();
-        });
-
-        // Intercept scroll events inside dropdown to prevent map zoom/pan
-        dropdown.addEventListener('wheel', (e) => {
-            e.stopPropagation();
-        }, { passive: true });
-
-        // Intercept touch events for mobile scrolling
-        dropdown.addEventListener('touchstart', (e) => {
-            e.stopPropagation();
-        }, { passive: true });
-
-        dropdown.addEventListener('touchmove', (e) => {
-            e.stopPropagation();
-        }, { passive: true });
+        // Set up dropdown positioning and event handling using shared utility
+        setupDropdown(filterBtn, dropdown, { align: 'right' });
 
         // Apply filters when day checkboxes change
         dayCheckboxes.forEach(checkbox => {
@@ -488,24 +419,10 @@ export class UIController {
 
         if (refreshBtn) {
             refreshBtn.addEventListener('click', async () => {
-                console.log('Refreshing data...');
-
-                try {
-                    // Clear all caches
-                    this.dataLoader.clearAllCache();
-
-                    // Hide stale warning
-                    this.dataLoader.hideStaleDataWarning();
-
-                    // Reload visible layers
-                    // TODO: Implement layer reloading
-
-                    // Update last update time
-                    this.updateLastUpdateTime();
-
-                } catch (error) {
-                    console.error('Failed to refresh data:', error);
-                }
+                console.log('Refreshing page to reload data...');
+                // Full page reload is the simplest way to ensure fresh data
+                // since the browser handles ETag/cache validation with the server
+                location.reload();
             });
         }
     }
@@ -823,31 +740,6 @@ export class UIController {
      * @param {string} message Error message
      */
     showErrorNotification(message) {
-        // Create notification element
-        const notification = document.createElement('div');
-        notification.className = 'error-notification';
-        notification.textContent = message;
-        notification.style.cssText = `
-            position: fixed;
-            top: 80px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #f44336;
-            color: white;
-            padding: 12px 24px;
-            border-radius: 8px;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.2);
-            z-index: 10000;
-            animation: slideDown 0.3s ease;
-        `;
-
-        document.body.appendChild(notification);
-
-        // Remove after 3 seconds
-        setTimeout(() => {
-            notification.style.opacity = '0';
-            notification.style.transition = 'opacity 0.3s';
-            setTimeout(() => notification.remove(), 300);
-        }, 3000);
+        showToast(message, { type: 'error' });
     }
 }

@@ -9,6 +9,8 @@
  * See CLAUDE.md for data format details.
  */
 
+import { showErrorToast } from './utils.js';
+
 // Quantization parameters (must match server-side process.go)
 // Exported for use in rendering transforms
 export const QUANT_ORIGIN_X = 40.0;
@@ -335,35 +337,7 @@ export class DataLoader {
      */
     showVersionMismatchWarning(dataType, serverVersion, expectedVersion) {
         console.error(`Version mismatch for ${dataType}: server v${serverVersion}, expected v${expectedVersion}`);
-
-        // Check for existing warning
-        if (document.getElementById('version-mismatch-warning')) {
-            return;
-        }
-
-        // Create toast notification
-        const toast = document.createElement('div');
-        toast.id = 'version-mismatch-warning';
-        toast.style.cssText = `
-            position: fixed;
-            bottom: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #dc3545;
-            color: white;
-            padding: 12px 24px;
-            border-radius: 8px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-            z-index: 10000;
-            font-family: system-ui, sans-serif;
-            font-size: 14px;
-            text-align: center;
-        `;
-        toast.innerHTML = `
-            <strong>Update Required</strong><br>
-            Data format has changed. Please <a href="javascript:location.reload()" style="color: white; text-decoration: underline;">refresh the page</a>.
-        `;
-        document.body.appendChild(toast);
+        showErrorToast('Update Required', 'Data format has changed.', { id: 'version-mismatch-warning' });
     }
 
     /**
@@ -371,35 +345,7 @@ export class DataLoader {
      * @param {string} message Error message
      */
     showLoadError(message) {
-        // Check for existing error
-        if (document.getElementById('data-load-error')) {
-            return;
-        }
-
-        const toast = document.createElement('div');
-        toast.id = 'data-load-error';
-        toast.style.cssText = `
-            position: fixed;
-            bottom: 20px;
-            left: 50%;
-            transform: translateX(-50%);
-            background: #dc3545;
-            color: white;
-            padding: 12px 24px;
-            border-radius: 8px;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-            z-index: 10000;
-            font-family: system-ui, sans-serif;
-            font-size: 14px;
-            text-align: center;
-            max-width: 90vw;
-        `;
-        toast.innerHTML = `
-            <strong>Failed to load data</strong><br>
-            ${message}<br>
-            <a href="javascript:location.reload()" style="color: white; text-decoration: underline;">Retry</a>
-        `;
-        document.body.appendChild(toast);
+        showErrorToast('Failed to load data', message, { id: 'data-load-error' });
     }
 
     /**
