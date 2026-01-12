@@ -705,7 +705,7 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 
 	zones, stats := collectZoneData(input)
 
-	// Build convex hulls
+	// Build convex hulls with pre-computed bounding boxes for fast spatial filtering
 	result := make([]RPPZone, 0, len(zones))
 	zonesWithFewPoints := 0
 	for _, zd := range zones {
@@ -714,11 +714,11 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 			zonesWithFewPoints++
 			continue
 		}
-		result = append(result, RPPZone{
-			Zone:    zd.Props["zone"].(string),
-			HrLimit: zd.Props["hrLimit"].(int),
-			Hull:    hull,
-		})
+		result = append(result, NewRPPZone(
+			zd.Props["zone"].(string),
+			zd.Props["hrLimit"].(int),
+			hull,
+		))
 	}
 
 	// Sort by zone name for reproducible output

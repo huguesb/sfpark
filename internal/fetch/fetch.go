@@ -3,6 +3,8 @@ package fetch
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,6 +97,26 @@ type FetchResults struct {
 type Fetcher struct {
 	client   *http.Client
 	cacheDir string
+	metaMu   sync.Mutex // Protects metadata file access
+}
+
+// cacheEntry stores metadata about a cached file for ETag validation
+type cacheEntry struct {
+	ETag   string `json:"etag"`   // ETag from server response
+	SHA256 string `json:"sha256"` // SHA256 hash of cached file content
+}
+
+// cacheMetadata stores ETag/SHA256 pairs for all cached URLs
+type cacheMetadata struct {
+	Entries map[string]cacheEntry `json:"entries"`
+}
+
+// GenerationRecord tracks what inputs produced what output.
+// Embedded in output JSON for self-describing builds - no separate cache needed.
+type GenerationRecord struct {
+	GitCommit   string            `json:"git_commit"`   // Git commit of the executable
+	DataVersion int               `json:"data_version"` // Data format version
+	InputHashes map[string]string `json:"input_hashes"` // name -> SHA256 of each input
 }
 
 // NewFetcher creates a new Fetcher with the given timeout
@@ -109,6 +131,332 @@ func NewFetcher(timeout time.Duration) *Fetcher {
 		},
 		cacheDir: cacheDir,
 	}
+}
+
+// metadataPath returns the path to the cache metadata file
+func (f *Fetcher) metadataPath() string {
+	return filepath.Join(f.cacheDir, "metadata.json")
+}
+
+// loadMetadata loads cache metadata from disk
+func (f *Fetcher) loadMetadata() (*cacheMetadata, error) {
+	data, err := os.ReadFile(f.metadataPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &cacheMetadata{Entries: make(map[string]cacheEntry)}, nil
+		}
+		return nil, err
+	}
+
+	var meta cacheMetadata
+	if err := json.Unmarshal(data, &meta); err != nil {
+		// Corrupted metadata - start fresh
+		return &cacheMetadata{Entries: make(map[string]cacheEntry)}, nil
+	}
+	if meta.Entries == nil {
+		meta.Entries = make(map[string]cacheEntry)
+	}
+	return &meta, nil
+}
+
+// saveMetadata saves cache metadata to disk
+func (f *Fetcher) saveMetadata(meta *cacheMetadata) error {
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(f.metadataPath(), data, 0644)
+}
+
+// OutputWithGeneration is the minimal structure needed to extract GenerationRecord from output JSON
+type OutputWithGeneration struct {
+	Gen *GenerationRecord `json:"g"`
+}
+
+// LoadGenerationFromOutput loads the GenerationRecord embedded in an output file
+func LoadGenerationFromOutput(path string) *GenerationRecord {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var output OutputWithGeneration
+	if err := json.Unmarshal(data, &output); err != nil {
+		return nil
+	}
+	return output.Gen
+}
+
+// GetCurrentInputHashes returns the SHA256 hashes of all cached inputs
+func (f *Fetcher) GetCurrentInputHashes() map[string]string {
+	f.metaMu.Lock()
+	defer f.metaMu.Unlock()
+
+	meta, err := f.loadMetadata()
+	if err != nil {
+		return nil
+	}
+
+	hashes := make(map[string]string)
+	for name, entry := range meta.Entries {
+		hashes[name] = entry.SHA256
+	}
+	return hashes
+}
+
+// CheckETagsOnly performs conditional GET requests to check if any data has changed,
+// WITHOUT loading or parsing the cached files. Returns true if all sources return 304.
+// Uses GET with If-None-Match since some APIs (Socrata) don't support HEAD with ETags.
+func (f *Fetcher) CheckETagsOnly() (allUnchanged bool, err error) {
+	f.metaMu.Lock()
+	meta, err := f.loadMetadata()
+	f.metaMu.Unlock()
+	if err != nil {
+		return false, err
+	}
+
+	sources := []struct {
+		name string
+		url  string
+	}{
+		{"street-sweeping", StreetSweepingURL},
+		{"parking-meters", ParkingMetersURL},
+		{"parking-regulations", ParkingRegulationsURL},
+		{"blue-zones", BlueZonesURL},
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	allMatch := true
+	var firstErr error
+
+	for _, src := range sources {
+		entry, ok := meta.Entries[src.name]
+		if !ok || entry.ETag == "" {
+			return false, nil // No cached ETag, must fetch
+		}
+
+		wg.Add(1)
+		go func(name, url, etag string) {
+			defer wg.Done()
+
+			// Use GET with If-None-Match (HEAD not supported by all APIs)
+			req, err := http.NewRequest("GET", url, nil)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				allMatch = false
+				mu.Unlock()
+				return
+			}
+			req.Header.Set("If-None-Match", etag)
+
+			resp, err := f.client.Do(req)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				allMatch = false
+				mu.Unlock()
+				return
+			}
+			// Close body immediately - we only care about status code
+			resp.Body.Close()
+
+			mu.Lock()
+			if resp.StatusCode != http.StatusNotModified {
+				allMatch = false
+				log.Printf("  %s: data changed (status %d)", name, resp.StatusCode)
+			} else {
+				log.Printf("  %s: unchanged (304)", name)
+			}
+			mu.Unlock()
+		}(src.name, src.url, entry.ETag)
+	}
+
+	wg.Wait()
+	return allMatch && firstErr == nil, firstErr
+}
+
+// CanSkipGeneration checks if we can skip generation entirely.
+// Returns true if: output file exists with valid embedded GenerationRecord,
+// git commit and data version match, input hashes match cache, and all ETags return 304.
+func (f *Fetcher) CanSkipGeneration(gitCommit string, dataVersion int, outputPath string) (bool, string) {
+	// Load generation record embedded in output file
+	prev := LoadGenerationFromOutput(outputPath)
+	if prev == nil {
+		return false, "no generation record in output file"
+	}
+
+	// Check git commit
+	if prev.GitCommit != gitCommit {
+		return false, fmt.Sprintf("git commit changed: %s -> %s", prev.GitCommit, gitCommit)
+	}
+
+	// Check data version
+	if prev.DataVersion != dataVersion {
+		return false, fmt.Sprintf("data version changed: %d -> %d", prev.DataVersion, dataVersion)
+	}
+
+	// Get current input hashes from cache
+	currentHashes := f.GetCurrentInputHashes()
+	if currentHashes == nil {
+		return false, "could not load current input hashes"
+	}
+
+	// Check all inputs match what was used to generate the output
+	if len(currentHashes) != len(prev.InputHashes) {
+		return false, "input count changed"
+	}
+	for name, hash := range prev.InputHashes {
+		if currentHashes[name] != hash {
+			return false, fmt.Sprintf("input %s hash changed", name)
+		}
+	}
+
+	// All local checks pass - now check ETags with servers
+	log.Println("Checking if data sources have changed...")
+	allUnchanged, err := f.CheckETagsOnly()
+	if err != nil {
+		return false, fmt.Sprintf("ETag check failed: %v", err)
+	}
+	if !allUnchanged {
+		return false, "one or more data sources changed"
+	}
+
+	return true, "all inputs unchanged"
+}
+
+// ComputeFileHash computes SHA256 hash of a file
+func ComputeFileHash(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return computeSHA256(data), nil
+}
+
+// computeSHA256 computes the SHA256 hash of data
+func computeSHA256(data []byte) string {
+	hash := sha256.Sum256(data)
+	return hex.EncodeToString(hash[:])
+}
+
+// validateCacheEntry checks if cached data matches the recorded hash
+func (f *Fetcher) validateCacheEntry(name string, entry cacheEntry) ([]byte, bool) {
+	data, err := f.readCache(name)
+	if err != nil {
+		return nil, false
+	}
+
+	actualHash := computeSHA256(data)
+	if actualHash != entry.SHA256 {
+		log.Printf("Cache validation failed for %s: hash mismatch", name)
+		return nil, false
+	}
+
+	return data, true
+}
+
+// fetchWithCache performs a conditional fetch using ETag caching.
+// Returns cached data on 304 Not Modified, or fetches fresh data.
+// The cache is validated using SHA256 to detect corruption.
+func (f *Fetcher) fetchWithCache(url, name string) ([]byte, error) {
+	// Check cache state (lock to read consistently)
+	var cachedData []byte
+	var etag string
+
+	f.metaMu.Lock()
+	meta, err := f.loadMetadata()
+	if err != nil {
+		log.Printf("Warning: failed to load cache metadata: %v", err)
+		meta = &cacheMetadata{Entries: make(map[string]cacheEntry)}
+	}
+	if entry, ok := meta.Entries[name]; ok {
+		if data, valid := f.validateCacheEntry(name, entry); valid {
+			cachedData = data
+			etag = entry.ETag
+		}
+	}
+	f.metaMu.Unlock()
+
+	// Build request with conditional headers if we have valid cache
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+		log.Printf("  %s: conditional request (ETag: %s)", name, etag[:min(16, len(etag))]+"...")
+	} else {
+		log.Printf("  %s: full fetch (no valid cache)", name)
+	}
+
+	resp, err := f.client.Do(req)
+	if err != nil {
+		// Network error - try to use cached data if available
+		if cachedData != nil {
+			log.Printf("  %s: network error, using cached data", name)
+			return cachedData, nil
+		}
+		return nil, fmt.Errorf("HTTP request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// 304 Not Modified - use cached data
+	if resp.StatusCode == http.StatusNotModified {
+		if cachedData == nil {
+			return nil, fmt.Errorf("server returned 304 but no cached data available")
+		}
+		log.Printf("  %s: 304 Not Modified (using cache)", name)
+		return cachedData, nil
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		// Error response - try cached data as fallback
+		if cachedData != nil {
+			log.Printf("  %s: HTTP %d, using cached data as fallback", name, resp.StatusCode)
+			return cachedData, nil
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+	}
+
+	// Read fresh data
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	// Get ETag from response and update cache atomically
+	newETag := resp.Header.Get("ETag")
+	if newETag != "" {
+		if err := f.writeCache(name, body); err != nil {
+			log.Printf("Warning: failed to write cache for %s: %v", name, err)
+		} else {
+			// Update metadata atomically (reload, update, save)
+			f.metaMu.Lock()
+			meta, _ = f.loadMetadata() // Reload to get other goroutines' updates
+			if meta.Entries == nil {
+				meta.Entries = make(map[string]cacheEntry)
+			}
+			meta.Entries[name] = cacheEntry{
+				ETag:   newETag,
+				SHA256: computeSHA256(body),
+			}
+			if err := f.saveMetadata(meta); err != nil {
+				log.Printf("Warning: failed to save cache metadata: %v", err)
+			}
+			f.metaMu.Unlock()
+		}
+		log.Printf("  %s: fetched %d bytes (ETag: %s)", name, len(body), newETag[:min(16, len(newETag))]+"...")
+	} else {
+		log.Printf("  %s: fetched %d bytes (no ETag)", name, len(body))
+	}
+
+	return body, nil
 }
 
 // readCache reads cached data from disk
@@ -139,66 +487,90 @@ func (f *Fetcher) loadFromCacheOrFail(name string, originalErr error) (*Overpass
 	return &result, nil
 }
 
-// FetchAll fetches all data sources in parallel
+// FetchAll fetches all data sources in parallel with ETag caching.
+// Data sources that support ETags will use conditional requests to avoid
+// re-downloading unchanged data. Cache is validated using SHA256 hashes.
 func (f *Fetcher) FetchAll() (*FetchResults, error) {
 	results := &FetchResults{}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 
-	// Fetch street sweeping
+	log.Println("Fetching data sources (with ETag caching)...")
+
+	// Fetch street sweeping (Socrata - supports ETags)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		data, err := f.fetchGeoJSON(StreetSweepingURL)
+		body, err := f.fetchWithCache(StreetSweepingURL, "street-sweeping")
 		mu.Lock()
+		defer mu.Unlock()
 		if err != nil {
 			results.Errors = append(results.Errors, fmt.Errorf("street sweeping: %w", err))
-		} else {
-			results.StreetSweeping = data
+			return
 		}
-		mu.Unlock()
+		var geojson GeoJSON
+		if err := json.Unmarshal(body, &geojson); err != nil {
+			results.Errors = append(results.Errors, fmt.Errorf("street sweeping: failed to parse: %w", err))
+			return
+		}
+		results.StreetSweeping = &geojson
 	}()
 
-	// Fetch parking meters
+	// Fetch parking meters (Socrata - supports ETags)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		data, err := f.fetchParkingMeters(ParkingMetersURL)
+		body, err := f.fetchWithCache(ParkingMetersURL, "parking-meters")
 		mu.Lock()
+		defer mu.Unlock()
 		if err != nil {
 			results.Errors = append(results.Errors, fmt.Errorf("parking meters: %w", err))
-		} else {
-			results.ParkingMeters = data
+			return
 		}
-		mu.Unlock()
+		var meters []ParkingMeter
+		if err := json.Unmarshal(body, &meters); err != nil {
+			results.Errors = append(results.Errors, fmt.Errorf("parking meters: failed to parse: %w", err))
+			return
+		}
+		results.ParkingMeters = meters
 	}()
 
-	// Fetch parking regulations
+	// Fetch parking regulations (SFMTA ArcGIS - supports ETags)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		data, err := f.fetchGeoJSON(ParkingRegulationsURL)
+		body, err := f.fetchWithCache(ParkingRegulationsURL, "parking-regulations")
 		mu.Lock()
+		defer mu.Unlock()
 		if err != nil {
 			results.Errors = append(results.Errors, fmt.Errorf("parking regulations: %w", err))
-		} else {
-			results.ParkingRegulations = data
+			return
 		}
-		mu.Unlock()
+		var geojson GeoJSON
+		if err := json.Unmarshal(body, &geojson); err != nil {
+			results.Errors = append(results.Errors, fmt.Errorf("parking regulations: failed to parse: %w", err))
+			return
+		}
+		results.ParkingRegulations = &geojson
 	}()
 
-	// Fetch blue zones
+	// Fetch blue zones (SFMTA ArcGIS - supports ETags)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		data, err := f.fetchGeoJSON(BlueZonesURL)
+		body, err := f.fetchWithCache(BlueZonesURL, "blue-zones")
 		mu.Lock()
+		defer mu.Unlock()
 		if err != nil {
 			results.Errors = append(results.Errors, fmt.Errorf("blue zones: %w", err))
-		} else {
-			results.BlueZones = data
+			return
 		}
-		mu.Unlock()
+		var geojson GeoJSON
+		if err := json.Unmarshal(body, &geojson); err != nil {
+			results.Errors = append(results.Errors, fmt.Errorf("blue zones: failed to parse: %w", err))
+			return
+		}
+		results.BlueZones = &geojson
 	}()
 
 	wg.Wait()
@@ -234,6 +606,54 @@ func (f *Fetcher) fetchGeoJSON(url string) (*GeoJSON, error) {
 	}
 
 	return &geojson, nil
+}
+
+// fetchGeoJSONWithETag fetches GeoJSON with conditional request support.
+// If etag is non-empty, sends If-None-Match header.
+// Returns (nil, etag, nil) on 304 Not Modified - caller should use cached data.
+// Returns (data, newETag, nil) on 200 OK with new data.
+func (f *Fetcher) fetchGeoJSONWithETag(url string, etag string) (*GeoJSON, string, error) {
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, etag, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+
+	resp, err := f.client.Do(req)
+	if err != nil {
+		return nil, etag, fmt.Errorf("HTTP request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	// 304 Not Modified - data hasn't changed
+	if resp.StatusCode == http.StatusNotModified {
+		return nil, etag, nil
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, etag, fmt.Errorf("HTTP %d: %s", resp.StatusCode, resp.Status)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, etag, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	var geojson GeoJSON
+	if err := json.Unmarshal(body, &geojson); err != nil {
+		return nil, etag, fmt.Errorf("failed to parse GeoJSON: %w", err)
+	}
+
+	// Get new ETag from response
+	newETag := resp.Header.Get("ETag")
+	if newETag == "" {
+		newETag = etag // Preserve old ETag if server doesn't send one
+	}
+
+	return &geojson, newETag, nil
 }
 
 // fetchParkingMeters fetches and parses parking meter JSON data

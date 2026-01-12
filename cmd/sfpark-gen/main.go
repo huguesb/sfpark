@@ -41,10 +41,14 @@ const (
 	BasemapVersion = 5
 )
 
+// Build info - set via ldflags: -ldflags "-X main.GitCommit=$(git rev-parse --short HEAD)"
+var GitCommit = "dev"
+
 // SlimOutput is the top-level structure for the slim format.
 type SlimOutput struct {
-	Version int                    `json:"v"`
-	Layers  map[string]interface{} `json:"l"`
+	Version    int                     `json:"v"`
+	Layers     map[string]interface{}  `json:"l"`
+	Generation *fetch.GenerationRecord `json:"g,omitempty"` // For skip-generation checks
 }
 
 func main() {
@@ -59,9 +63,10 @@ func main() {
 
 	// Handle -version flag
 	if *showVersion {
-		versionInfo := map[string]int{
-			"data":    DataVersion,
-			"basemap": BasemapVersion,
+		versionInfo := map[string]interface{}{
+			"data":       DataVersion,
+			"basemap":    BasemapVersion,
+			"git_commit": GitCommit,
 		}
 		json.NewEncoder(os.Stdout).Encode(versionInfo)
 		return
@@ -73,7 +78,7 @@ func main() {
 	}
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
-	log.Println("sfpark-gen: Starting data generation...")
+	log.Printf("sfpark-gen: Starting data generation (git: %s)...", GitCommit)
 
 	startTime := time.Now()
 
@@ -83,17 +88,34 @@ func main() {
 	// Determine what to generate
 	generateData := !*basemapOnly
 	generateBasemap := *basemap
+	outputPath := *outputBase + ".json"
+
+	// Quick check: can we skip main data generation entirely?
+	if generateData {
+		if canSkip, reason := fetcher.CanSkipGeneration(GitCommit, DataVersion, outputPath); canSkip {
+			log.Printf("Skipping generation: %s", reason)
+			log.Printf("Output file is up-to-date: %s", outputPath)
+			elapsed := time.Since(startTime)
+			log.Printf("Success! Completed in %v (skipped)", elapsed)
+			if !generateBasemap {
+				return
+			}
+			generateData = false // Skip data, but continue with basemap if requested
+		} else {
+			log.Printf("Generation needed: %s", reason)
+		}
+	}
 
 	// Use WaitGroup and error channel for parallel generation
 	var wg sync.WaitGroup
 	errChan := make(chan error, 2)
 
-	// Generate main data in a goroutine (unless -basemap-only)
+	// Generate main data in a goroutine (unless -basemap-only or skipped)
 	if generateData {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := generateMainData(fetcher, *outputBase, *pretty); err != nil {
+			if err := generateMainData(fetcher, *outputBase, *pretty, GitCommit, DataVersion); err != nil {
 				errChan <- fmt.Errorf("main data: %w", err)
 			}
 		}()
@@ -124,12 +146,14 @@ func main() {
 }
 
 // generateMainData fetches and processes the main data file (street sweeping, meters, zones)
-func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool) error {
+func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool, gitCommit string, dataVersion int) error {
 	log.Println("Fetching data from APIs...")
+	fetchStart := time.Now()
 	results, err := fetcher.FetchAll()
 	if err != nil {
 		return fmt.Errorf("fetch data: %w", err)
 	}
+	log.Printf("  [%6.1fms] Fetch complete (includes cache load + JSON parse)", float64(time.Since(fetchStart).Microseconds())/1000)
 
 	log.Println("Processing data (slim format)...")
 	slimLayers := make(map[string]interface{})
@@ -137,70 +161,81 @@ func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool) er
 	// First, extract RPP zone hulls for spatial tagging of street sweeping
 	var rppZones []process.RPPZone
 	if results.ParkingRegulations != nil {
+		start := time.Now()
 		var err error
 		rppZones, err = process.ExtractRPPZones(results.ParkingRegulations)
 		if err != nil {
 			log.Printf("Warning: Failed to extract RPP zones for spatial lookup: %v", err)
 		} else {
-			log.Printf("  Extracted %d RPP zone hulls for spatial tagging", len(rppZones))
+			log.Printf("  [%6.1fms] ExtractRPPZones: %d zone hulls", float64(time.Since(start).Microseconds())/1000, len(rppZones))
 		}
 	}
 
 	// Process street sweeping (merged format with schedules array + day index)
 	if results.StreetSweeping != nil {
+		start := time.Now()
 		merged, err := process.ProcessStreetSweepingMerged(results.StreetSweeping, rppZones)
 		if err != nil {
 			log.Printf("Warning: Failed to process street sweeping: %v", err)
 		} else {
 			slimLayers["sw"] = merged
-			log.Printf("  streetSweeping: %d merged segments", len(merged.F))
+			log.Printf("  [%6.1fms] ProcessStreetSweepingMerged: %d segments", float64(time.Since(start).Microseconds())/1000, len(merged.F))
 		}
 	}
 
 	// Process parking meters
 	if results.ParkingMeters != nil {
+		start := time.Now()
 		slim, err := process.ProcessParkingMetersSlim(results.ParkingMeters)
 		if err != nil {
 			log.Printf("Warning: Failed to process parking meters: %v", err)
 		} else {
 			slimLayers["pm"] = slim.Features
-			log.Printf("  parkingMeters: %d features", len(slim.Features))
+			log.Printf("  [%6.1fms] ProcessParkingMetersSlim: %d features", float64(time.Since(start).Microseconds())/1000, len(slim.Features))
 		}
 	}
 
 	// Process RPP zones (slim format for display)
 	if results.ParkingRegulations != nil {
+		start := time.Now()
 		slim, err := process.ProcessRPPZonesSlim(results.ParkingRegulations)
 		if err != nil {
 			log.Printf("Warning: Failed to process RPP zones: %v", err)
 		} else {
 			slimLayers["rpp"] = slim.Features
-			log.Printf("  rppZones: %d zone polygons", len(slim.Features))
+			log.Printf("  [%6.1fms] ProcessRPPZonesSlim: %d polygons", float64(time.Since(start).Microseconds())/1000, len(slim.Features))
 		}
 	}
 
 	// Process blue zones
 	if results.BlueZones != nil {
+		start := time.Now()
 		slim, err := process.ProcessBlueZonesSlim(results.BlueZones)
 		if err != nil {
 			log.Printf("Warning: Failed to process blue zones: %v", err)
 		} else {
 			slimLayers["bz"] = slim.Features
-			log.Printf("  blueZones: %d features", len(slim.Features))
+			log.Printf("  [%6.1fms] ProcessBlueZonesSlim: %d features", float64(time.Since(start).Microseconds())/1000, len(slim.Features))
 		}
 	}
 
-	// Write slim format
+	// Write slim format with embedded generation record for future skip checks
 	slimOutput := SlimOutput{
 		Version: DataVersion,
 		Layers:  slimLayers,
+		Generation: &fetch.GenerationRecord{
+			GitCommit:   gitCommit,
+			DataVersion: dataVersion,
+			InputHashes: fetcher.GetCurrentInputHashes(),
+		},
 	}
 	slimPath := outputBase + ".json"
+	start := time.Now()
 	slimResult, err := writeJSONCompressed(slimPath, slimOutput, pretty)
 	if err != nil {
 		return fmt.Errorf("write slim format: %w", err)
 	}
-	log.Printf("  Data output: %s (%.1f KB, gzip: %.1f KB, br: %.1f KB)", slimPath, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
+	log.Printf("  [%6.1fms] JSON + compress: %.1f KB (gzip: %.1f KB, br: %.1f KB)", float64(time.Since(start).Microseconds())/1000, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
 
 	return nil
 }
