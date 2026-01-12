@@ -1118,20 +1118,23 @@ body {
     display: none;
 }
 
-/* Holiday indicator - replaces date picker on holidays */
+/* Holiday indicator - replaces date picker on holidays, bonds with nav buttons */
 .holiday-indicator {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     min-width: 120px;
-    padding: 4px 8px;
+    height: 26px;
+    padding: 0 8px;
     font-size: 12px;
     font-weight: 600;
     color: #b45309;
     background: #fef3c7;
     border: 1px solid #f59e0b;
-    border-radius: 4px;
+    border-left: none;
+    border-right: none;
+    border-radius: 0;
     white-space: nowrap;
-    margin-left: 4px;
     cursor: pointer;
     transition: background-color 0.15s;
 }
@@ -1140,14 +1143,13 @@ body {
     background: #fde68a;
 }
 
-.holiday-indicator::before {
-    content: "🎄";
-    margin-right: 4px;
-    font-size: 11px;
-}
-
 .holiday-indicator.hidden {
     display: none;
+}
+
+/* When holiday is active, nav buttons get matching border */
+.date-nav-group.holiday-active .date-nav-btn {
+    border-color: #f59e0b;
 }
 
 #predict-time {
@@ -1340,17 +1342,10 @@ body {
     }
 
     .holiday-indicator {
-        min-width: 100px;
+        min-width: 90px;
         height: 22px;
         padding: 0 6px;
         font-size: 11px;
-        display: inline-flex;
-        align-items: center;
-    }
-
-    .holiday-indicator::before {
-        font-size: 10px;
-        margin-right: 3px;
     }
 
     #predict-time {

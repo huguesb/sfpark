@@ -344,6 +344,7 @@ export class SmartViewController {
     updateHolidayIndicator(date) {
         const indicator = document.getElementById('holiday-indicator');
         const datePicker = document.getElementById('predict-date');
+        const navGroup = datePicker?.closest('.date-nav-group');
         if (!indicator || !datePicker) return;
 
         if (this.isHoliday(date)) {
@@ -352,9 +353,11 @@ export class SmartViewController {
             indicator.title = `${holidayName} - Click to change date`;
             indicator.classList.remove('hidden');
             datePicker.classList.add('hidden');
+            navGroup?.classList.add('holiday-active');
         } else {
             indicator.classList.add('hidden');
             datePicker.classList.remove('hidden');
+            navGroup?.classList.remove('holiday-active');
         }
     }
 
