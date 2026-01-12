@@ -4,6 +4,7 @@ package fetch
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -202,10 +203,9 @@ func (f *Fetcher) FetchAll() (*FetchResults, error) {
 
 	wg.Wait()
 
-	// If all fetches failed, return error
-	if results.StreetSweeping == nil && results.ParkingMeters == nil &&
-		results.ParkingRegulations == nil && results.BlueZones == nil {
-		return nil, fmt.Errorf("all fetches failed: %v", results.Errors)
+	// Fail if any fetch failed - partial data is not acceptable
+	if len(results.Errors) > 0 {
+		return nil, errors.Join(results.Errors...)
 	}
 
 	return results, nil

@@ -533,8 +533,7 @@ func ProcessParkingMetersSlim(input []fetch.ParkingMeter) (*ProcessedLayer, erro
 			continue
 		}
 
-		// Validate coordinates are in SF area (roughly)
-		if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
+		if !isInSFDataBounds(lat, lng) {
 			skippedBadCoords++
 			continue
 		}
@@ -589,8 +588,7 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 			continue
 		}
 
-		// Validate coordinates are in SF area (roughly)
-		if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
+		if !isInSFDataBounds(lat, lng) {
 			skippedBadCoords++
 			continue
 		}
@@ -626,22 +624,25 @@ func ProcessBlueZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 	return output, nil
 }
 
-// ExtractRPPZones extracts RPP zone convex hulls for spatial lookups.
-// Used to tag street sweeping segments with their containing zone.
-func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
-	if input == nil {
-		return nil, fmt.Errorf("nil input")
-	}
+// rppZoneFields are the GeoJSON property fields containing RPP zone names
+var rppZoneFields = []string{"RPPAREA1", "RPPAREA2", "RPPAREA3"}
 
-	// Group by zone and collect points
+// zoneCollectionStats holds validation statistics from zone data collection
+type zoneCollectionStats struct {
+	skippedBadCoords int
+	invalidHrLimits  int
+}
+
+// collectZoneData extracts RPP zone data from parking regulations GeoJSON.
+// Returns a map of zone name to ZoneData containing points and properties.
+func collectZoneData(input *fetch.GeoJSON) (map[string]*ZoneData, zoneCollectionStats) {
 	zones := make(map[string]*ZoneData)
-	skippedBadCoords := 0
-	invalidHrLimits := 0
+	var stats zoneCollectionStats
 
 	for _, f := range input.Features {
 		props := f.Properties
 		var featureZones []string
-		for _, field := range []string{"RPPAREA1", "RPPAREA2", "RPPAREA3"} {
+		for _, field := range rppZoneFields {
 			if zone, ok := props[field].(string); ok {
 				zone = strings.TrimSpace(zone)
 				if zone != "" && zone != " " && zone != "None" {
@@ -655,10 +656,9 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 				hrLimit := 2 // Default
 				if hl, ok := props["HRLIMIT"].(float64); ok {
 					hrLimit = int(hl)
-					// Validate hour limit is reasonable (1-8 hours typical)
 					if hrLimit < 1 || hrLimit > 24 {
-						invalidHrLimits++
-						hrLimit = 2 // Reset to default
+						stats.invalidHrLimits++
+						hrLimit = 2
 					}
 				}
 				zones[zone] = &ZoneData{
@@ -678,12 +678,11 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 							lng, lngOk := toFloat64Safe(pt[0])
 							lat, latOk := toFloat64Safe(pt[1])
 							if !lngOk || !latOk {
-								skippedBadCoords++
+								stats.skippedBadCoords++
 								continue
 							}
-							// Validate coordinates are in SF area
-							if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
-								skippedBadCoords++
+							if !isInSFDataBounds(lat, lng) {
+								stats.skippedBadCoords++
 								continue
 							}
 							zd.Points = append(zd.Points, Point{Lng: lng, Lat: lat})
@@ -693,6 +692,18 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 			}
 		}
 	}
+
+	return zones, stats
+}
+
+// ExtractRPPZones extracts RPP zone convex hulls for spatial lookups.
+// Used to tag street sweeping segments with their containing zone.
+func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
+	if input == nil {
+		return nil, fmt.Errorf("nil input")
+	}
+
+	zones, stats := collectZoneData(input)
 
 	// Build convex hulls
 	result := make([]RPPZone, 0, len(zones))
@@ -716,11 +727,11 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 	})
 
 	// Log validation issues if any
-	if skippedBadCoords > 0 {
-		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", skippedBadCoords)
+	if stats.skippedBadCoords > 0 {
+		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", stats.skippedBadCoords)
 	}
-	if invalidHrLimits > 0 {
-		fmt.Printf("    Reset %d invalid hour limits to default (2)\n", invalidHrLimits)
+	if stats.invalidHrLimits > 0 {
+		fmt.Printf("    Reset %d invalid hour limits to default (2)\n", stats.invalidHrLimits)
 	}
 	if zonesWithFewPoints > 0 {
 		fmt.Printf("    Skipped %d zones with insufficient points for hull\n", zonesWithFewPoints)
@@ -735,64 +746,7 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 		return nil, fmt.Errorf("nil input")
 	}
 
-	// Group by zone and compute convex hulls (same logic as before)
-	zones := make(map[string]*ZoneData)
-	skippedBadCoords := 0
-
-	for _, f := range input.Features {
-		props := f.Properties
-		var featureZones []string
-		for _, field := range []string{"RPPAREA1", "RPPAREA2", "RPPAREA3"} {
-			if zone, ok := props[field].(string); ok {
-				zone = strings.TrimSpace(zone)
-				if zone != "" && zone != " " && zone != "None" {
-					featureZones = append(featureZones, zone)
-				}
-			}
-		}
-
-		for _, zone := range featureZones {
-			if _, ok := zones[zone]; !ok {
-				hrLimit := 2 // Default
-				if hl, ok := props["HRLIMIT"].(float64); ok {
-					hrLimit = int(hl)
-					// Validate hour limit
-					if hrLimit < 1 || hrLimit > 24 {
-						hrLimit = 2
-					}
-				}
-				zones[zone] = &ZoneData{
-					Points: make([]Point, 0),
-					Props: map[string]interface{}{
-						"zone":    zone,
-						"hrLimit": hrLimit,
-					},
-				}
-			}
-
-			zd := zones[zone]
-			if f.Geometry.Type == "LineString" {
-				if coords, ok := f.Geometry.Coordinates.([]interface{}); ok {
-					for _, c := range coords {
-						if pt, ok := c.([]interface{}); ok && len(pt) >= 2 {
-							lng, lngOk := toFloat64Safe(pt[0])
-							lat, latOk := toFloat64Safe(pt[1])
-							if !lngOk || !latOk {
-								skippedBadCoords++
-								continue
-							}
-							// Validate SF area bounds
-							if lat < 37.6 || lat > 37.9 || lng < -122.6 || lng > -122.3 {
-								skippedBadCoords++
-								continue
-							}
-							zd.Points = append(zd.Points, Point{Lng: lng, Lat: lat})
-						}
-					}
-				}
-			}
-		}
-	}
+	zones, stats := collectZoneData(input)
 
 	output := &ProcessedLayer{
 		Features: make([]SlimFeature, 0, len(zones)),
@@ -830,8 +784,8 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 		return output.Features[i].Z < output.Features[j].Z
 	})
 
-	if skippedBadCoords > 0 {
-		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", skippedBadCoords)
+	if stats.skippedBadCoords > 0 {
+		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", stats.skippedBadCoords)
 	}
 
 	return output, nil
@@ -1105,6 +1059,21 @@ func isInSFBounds(geometry []fetch.OSMNode) bool {
 		}
 	}
 	return false
+}
+
+// SF data bounds for validating input coordinates from SF Open Data
+// These are more generous than basemap bounds to catch obviously bad data
+const (
+	sfDataMinLat = 37.6
+	sfDataMaxLat = 37.9
+	sfDataMinLng = -122.6
+	sfDataMaxLng = -122.3
+)
+
+// isInSFDataBounds validates that a lat/lng coordinate is within the SF area
+func isInSFDataBounds(lat, lng float64) bool {
+	return lat >= sfDataMinLat && lat <= sfDataMaxLat &&
+		lng >= sfDataMinLng && lng <= sfDataMaxLng
 }
 
 // ProcessOSMBasemap converts Overpass response to slim basemap format
@@ -1540,101 +1509,6 @@ func ensureClockwise(nodes []fetch.OSMNode) []fetch.OSMNode {
 		return reverseNodes(nodes)
 	}
 	return nodes
-}
-
-// isFarallonIslands returns true if polygon is the Farallon Islands (far west of SF)
-func isFarallonIslands(nodes []fetch.OSMNode) bool {
-	if len(nodes) == 0 {
-		return false
-	}
-	// Farallons are around lon -123.0 to -123.1, SF is around -122.3 to -122.5
-	for _, n := range nodes {
-		if n.Lon > -122.9 {
-			return false // Has points east of Farallons, not them
-		}
-	}
-	return true
-}
-
-// assemblePolygons connects way segments into closed polygons
-func assemblePolygons(ways [][]fetch.OSMNode) [][]fetch.OSMNode {
-	if len(ways) == 0 {
-		return nil
-	}
-
-	// Each way that's already closed is its own polygon
-	var polygons [][]fetch.OSMNode
-	var openWays [][]fetch.OSMNode
-
-	for _, way := range ways {
-		if len(way) < 2 {
-			continue
-		}
-		// Check if way is closed (first == last) - use tolerance for floating point
-		if nodesEqual(way[0], way[len(way)-1]) {
-			polygons = append(polygons, way)
-		} else {
-			openWays = append(openWays, way)
-		}
-	}
-
-	// Try to connect open ways into closed polygons
-	for len(openWays) > 0 {
-		current := openWays[0]
-		openWays = openWays[1:]
-		changed := true
-
-		for changed {
-			changed = false
-			for i := 0; i < len(openWays); i++ {
-				candidate := openWays[i]
-
-				// Try to connect: current end -> candidate start
-				if nodesEqual(current[len(current)-1], candidate[0]) {
-					current = append(current, candidate[1:]...)
-					openWays = append(openWays[:i], openWays[i+1:]...)
-					changed = true
-					break
-				}
-				// Try to connect: current end -> candidate end (reverse candidate)
-				if nodesEqual(current[len(current)-1], candidate[len(candidate)-1]) {
-					current = append(current, reverseNodes(candidate[:len(candidate)-1])...)
-					openWays = append(openWays[:i], openWays[i+1:]...)
-					changed = true
-					break
-				}
-				// Try to connect: candidate end -> current start
-				if nodesEqual(candidate[len(candidate)-1], current[0]) {
-					current = append(candidate, current[1:]...)
-					openWays = append(openWays[:i], openWays[i+1:]...)
-					changed = true
-					break
-				}
-				// Try to connect: candidate start -> current start (reverse candidate)
-				if nodesEqual(candidate[0], current[0]) {
-					current = append(reverseNodes(candidate), current[1:]...)
-					openWays = append(openWays[:i], openWays[i+1:]...)
-					changed = true
-					break
-				}
-			}
-		}
-
-		// Check if we closed the polygon
-		if len(current) >= 3 && nodesEqual(current[0], current[len(current)-1]) {
-			polygons = append(polygons, current)
-		} else if len(current) >= 3 {
-			// Force close if almost closed (within ~100m)
-			dist := math.Sqrt(math.Pow(current[0].Lat-current[len(current)-1].Lat, 2) +
-				math.Pow(current[0].Lon-current[len(current)-1].Lon, 2))
-			if dist < 0.001 {
-				current = append(current, current[0])
-				polygons = append(polygons, current)
-			}
-		}
-	}
-
-	return polygons
 }
 
 func nodesEqual(a, b fetch.OSMNode) bool {
