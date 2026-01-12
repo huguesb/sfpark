@@ -424,9 +424,9 @@ export class CustomLayerManager {
                 const toHour = formatTime(g.e);
                 const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
                 const weekInfo = formatWeekPattern(g.w);
-                // Only show "(incl. holidays)" for regular weekdays, not for Holiday schedules
-                const isHolidaySchedule = g.days.length === 1 && g.days[0] === 7;
-                const holidayInfo = g.h && !isHolidaySchedule ? '(incl. holidays)' : '';
+                // Only show "(incl. holidays)" if Holiday (day 7) isn't already in the schedule
+                const includesHoliday = g.days.includes(7);
+                const holidayInfo = g.h && !includesHoliday ? '(incl. holidays)' : '';
                 return [dayStr, timeRange, weekInfo, holidayInfo].filter(Boolean).join(' ');
             });
 
