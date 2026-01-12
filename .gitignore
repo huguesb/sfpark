@@ -1,4 +1,5 @@
 sfpark-gen
+data*.json*
 
 # Dependencies
 node_modules/
