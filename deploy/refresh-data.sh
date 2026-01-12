@@ -13,7 +13,6 @@ VPS_HOST="app.betakappaphi.com"
 
 DATA_FILE="$APP_DIR/generated/data.json"
 BASEMAP_FILE="$APP_DIR/generated/data-basemap.json"
-HASH_FILE="$APP_DIR/generated/data.hash"
 BASEMAP_MAX_AGE_DAYS=7
 
 echo "[$(date)] Starting sfpark-gen ($VARIANT)..."
@@ -35,10 +34,10 @@ if [[ -f "$BASEMAP_FILE" ]]; then
     CURRENT_BASEMAP_VERSION=$(jq -r '.v // 0' "$BASEMAP_FILE" 2>/dev/null || echo 0)
 fi
 
-# Save previous hash for change detection
+# Save previous checksum for change detection
 OLD_HASH=""
-if [[ -f "$HASH_FILE" ]]; then
-    OLD_HASH=$(cat "$HASH_FILE")
+if [[ -f "$DATA_FILE" ]]; then
+    OLD_HASH=$(sha256sum "$DATA_FILE" | cut -d' ' -f1)
 fi
 
 # Determine if basemap needs refresh (version mismatch OR older than 7 days)
@@ -65,8 +64,8 @@ fi
 
 # Check if data changed
 NEW_HASH=""
-if [[ -f "$HASH_FILE" ]]; then
-    NEW_HASH=$(cat "$HASH_FILE")
+if [[ -f "$DATA_FILE" ]]; then
+    NEW_HASH=$(sha256sum "$DATA_FILE" | cut -d' ' -f1)
 fi
 
 # Skip sync only if: main data unchanged AND basemap wasn't refreshed
@@ -79,7 +78,8 @@ echo "[$(date)] Data changed, syncing to VPS..."
 
 # Use -r (not -a) to avoid preserving metadata, which would reset nginx etags
 # --checksum ensures we only transfer changed content
-rsync -rz --checksum --delete \
+# -i shows itemized changes: >f means file transferred, c=checksum, s=size, t=time
+rsync -rz --checksum --delete -vi \
     "$APP_DIR/generated/" \
     "builder@$VPS_HOST:/opt/apps/sfpark/$VARIANT/generated/"
 
