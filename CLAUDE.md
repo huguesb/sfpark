@@ -9,6 +9,7 @@
 - **Never start a local HTTP server** - user cannot access it through the sandbox
 - Deploy happens through `wdc` script (see ~/repos/bkp-infra)
 - Do not attempt to deploy or access running services directly
+- **Build process**: `build.sh` generates all content under `dist/` (gitignored, auto-generated). Ignore `dist/` unless specifically investigating build issues.
 
 ## Architecture
 - **Backend**: Scheduled data refresh, served statically via nginx. Runs on node "buro"
