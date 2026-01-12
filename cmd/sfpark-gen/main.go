@@ -200,7 +200,7 @@ func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool) er
 	if err != nil {
 		return fmt.Errorf("write slim format: %w", err)
 	}
-	log.Printf("  Data output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", slimPath, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
+	log.Printf("  Data output: %s (%.1f KB, gzip: %.1f KB, br: %.1f KB)", slimPath, slimResult.RawKB, slimResult.GzKB, slimResult.BrKB)
 
 	return nil
 }
@@ -248,7 +248,7 @@ func generateBasemapData(fetcher *fetch.Fetcher, outputBase string, pretty bool)
 	if err != nil {
 		return fmt.Errorf("write basemap: %w", err)
 	}
-	log.Printf("  Basemap output: %s (%.1f KB, gzip: %.1f KB, brotli: %.1f KB)", basemapPath, bmResult.RawKB, bmResult.GzKB, bmResult.BrKB)
+	log.Printf("  Basemap output: %s (%.1f KB, gzip: %.1f KB, br: %.1f KB)", basemapPath, bmResult.RawKB, bmResult.GzKB, bmResult.BrKB)
 
 	return nil
 }
@@ -260,8 +260,8 @@ type CompressionResult struct {
 	BrKB  float64
 }
 
-// writeJSONCompressed writes JSON to file and creates gzip + brotli versions
-// Returns CompressionResult with sizes, or error
+// writeJSONCompressed writes JSON to file and creates gzip + brotli versions in parallel.
+// Returns CompressionResult with sizes, or error.
 func writeJSONCompressed(path string, data interface{}, pretty bool) (CompressionResult, error) {
 	var result CompressionResult
 	var jsonData []byte
@@ -283,57 +283,97 @@ func writeJSONCompressed(path string, data interface{}, pretty bool) (Compressio
 		return result, fmt.Errorf("write JSON: %w", err)
 	}
 
-	// Write gzipped version
-	gzPath := path + ".gz"
-	gzFile, err := os.Create(gzPath)
-	if err != nil {
-		return result, fmt.Errorf("create gzip file: %w", err)
-	}
-	defer gzFile.Close()
+	// Run compression in parallel
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
 
-	gzWriter, err := gzip.NewWriterLevel(gzFile, gzip.BestCompression)
-	if err != nil {
-		return result, fmt.Errorf("create gzip writer: %w", err)
-	}
-
-	if _, err := gzWriter.Write(jsonData); err != nil {
-		gzWriter.Close()
-		return result, fmt.Errorf("write gzip data: %w", err)
+	setError := func(err error) {
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		mu.Unlock()
 	}
 
-	if err := gzWriter.Close(); err != nil {
-		return result, fmt.Errorf("close gzip writer: %w", err)
-	}
+	// Gzip
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		gzPath := path + ".gz"
+		gzFile, err := os.Create(gzPath)
+		if err != nil {
+			setError(fmt.Errorf("create gzip file: %w", err))
+			return
+		}
+		defer gzFile.Close()
 
-	gzInfo, err := os.Stat(gzPath)
-	if err != nil {
-		return result, fmt.Errorf("stat gzip file: %w", err)
-	}
-	result.GzKB = float64(gzInfo.Size()) / 1024
+		gzWriter, err := gzip.NewWriterLevel(gzFile, gzip.BestCompression)
+		if err != nil {
+			setError(fmt.Errorf("create gzip writer: %w", err))
+			return
+		}
 
-	// Write brotli version
-	brPath := path + ".br"
-	brFile, err := os.Create(brPath)
-	if err != nil {
-		return result, fmt.Errorf("create brotli file: %w", err)
-	}
-	defer brFile.Close()
+		if _, err := gzWriter.Write(jsonData); err != nil {
+			gzWriter.Close()
+			setError(fmt.Errorf("write gzip data: %w", err))
+			return
+		}
 
-	brWriter := brotli.NewWriterLevel(brFile, brotli.BestCompression)
-	if _, err := brWriter.Write(jsonData); err != nil {
-		brWriter.Close()
-		return result, fmt.Errorf("write brotli data: %w", err)
-	}
+		if err := gzWriter.Close(); err != nil {
+			setError(fmt.Errorf("close gzip writer: %w", err))
+			return
+		}
 
-	if err := brWriter.Close(); err != nil {
-		return result, fmt.Errorf("close brotli writer: %w", err)
-	}
+		gzInfo, err := os.Stat(gzPath)
+		if err != nil {
+			setError(fmt.Errorf("stat gzip file: %w", err))
+			return
+		}
+		mu.Lock()
+		result.GzKB = float64(gzInfo.Size()) / 1024
+		mu.Unlock()
+	}()
 
-	brInfo, err := os.Stat(brPath)
-	if err != nil {
-		return result, fmt.Errorf("stat brotli file: %w", err)
+	// Brotli (level 5 for fast decompression, still good compression)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		brPath := path + ".br"
+		brFile, err := os.Create(brPath)
+		if err != nil {
+			setError(fmt.Errorf("create brotli file: %w", err))
+			return
+		}
+		defer brFile.Close()
+
+		brWriter := brotli.NewWriterLevel(brFile, 5)
+		if _, err := brWriter.Write(jsonData); err != nil {
+			brWriter.Close()
+			setError(fmt.Errorf("write brotli data: %w", err))
+			return
+		}
+
+		if err := brWriter.Close(); err != nil {
+			setError(fmt.Errorf("close brotli writer: %w", err))
+			return
+		}
+
+		brInfo, err := os.Stat(brPath)
+		if err != nil {
+			setError(fmt.Errorf("stat brotli file: %w", err))
+			return
+		}
+		mu.Lock()
+		result.BrKB = float64(brInfo.Size()) / 1024
+		mu.Unlock()
+	}()
+
+	wg.Wait()
+
+	if firstErr != nil {
+		return result, firstErr
 	}
-	result.BrKB = float64(brInfo.Size()) / 1024
 
 	return result, nil
 }

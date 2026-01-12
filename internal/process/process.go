@@ -430,12 +430,24 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 		}
 	}
 
-	// Build output with stable ordering
+	// Build output
 	features := make([]MergedStreetFeature, 0, len(orderedKeys))
-	coordToIndex := make(map[string]int)
-
-	for i, key := range orderedKeys {
+	for _, key := range orderedKeys {
 		features = append(features, *byCoords[key])
+	}
+
+	// Sort features by encoded coords for reproducible output (API order may vary)
+	sort.Slice(features, func(i, j int) bool {
+		if features[i].C != features[j].C {
+			return features[i].C < features[j].C
+		}
+		return features[i].Sd < features[j].Sd
+	})
+
+	// Build coord->index map after sorting
+	coordToIndex := make(map[string]int)
+	for i, mf := range features {
+		key := mf.C + "|" + mf.Sd
 		coordToIndex[key] = i
 	}
 
@@ -698,6 +710,11 @@ func ExtractRPPZones(input *fetch.GeoJSON) ([]RPPZone, error) {
 		})
 	}
 
+	// Sort by zone name for reproducible output
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Zone < result[j].Zone
+	})
+
 	// Log validation issues if any
 	if skippedBadCoords > 0 {
 		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", skippedBadCoords)
@@ -807,6 +824,11 @@ func ProcessRPPZonesSlim(input *fetch.GeoJSON) (*ProcessedLayer, error) {
 
 		output.Features = append(output.Features, sf)
 	}
+
+	// Sort by zone name for reproducible output
+	sort.Slice(output.Features, func(i, j int) bool {
+		return output.Features[i].Z < output.Features[j].Z
+	})
 
 	if skippedBadCoords > 0 {
 		fmt.Printf("    Skipped %d coordinates with invalid/out-of-bounds values\n", skippedBadCoords)
