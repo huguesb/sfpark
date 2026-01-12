@@ -664,6 +664,15 @@ body {
     font-size: 12px;
 }
 
+/* Multi-zone popup styling - continuous left borders with separator lines */
+.zone-hover-popup.zone-multi {
+    border-bottom: 1px solid #ddd;
+}
+
+.zone-hover-popup.zone-multi.zone-last {
+    border-bottom: none;
+}
+
 /* Zone popup positioned below cursor */
 .zone-popup-below .leaflet-popup-content-wrapper {
     margin-top: 12px;

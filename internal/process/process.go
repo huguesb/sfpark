@@ -17,6 +17,7 @@ import (
 	"log"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -35,9 +36,34 @@ type StreetSweepingByDay map[string][]SlimFeature
 
 // Schedule represents a single cleaning schedule for a street segment
 type Schedule struct {
-	D int `json:"d"` // dayIndex (0=Sun, 6=Sat, 7=Holiday)
-	S int `json:"s"` // startMin (minutes since midnight)
-	E int `json:"e"` // endMin
+	D int   `json:"d"` // dayIndex (0=Sun, 6=Sat, 7=Holiday)
+	S int   `json:"s"` // startMin (minutes since midnight)
+	E int   `json:"e"` // endMin
+	W uint8 `json:"-"` // weeks bitmask: bit 0=week1, bit 1=week2, etc. (0 or 0x1f = every week)
+}
+
+// MarshalJSON custom marshaler to convert W bitmask to string
+func (s Schedule) MarshalJSON() ([]byte, error) {
+	type scheduleJSON struct {
+		D int    `json:"d"`
+		S int    `json:"s"`
+		E int    `json:"e"`
+		W string `json:"w,omitempty"`
+	}
+	out := scheduleJSON{D: s.D, S: s.S, E: s.E}
+	if s.W != 0 && s.W != 0x1f {
+		// Convert bitmask to string "10101" etc.
+		w := make([]byte, 5)
+		for i := 0; i < 5; i++ {
+			if s.W&(1<<i) != 0 {
+				w[i] = '1'
+			} else {
+				w[i] = '0'
+			}
+		}
+		out.W = string(w)
+	}
+	return json.Marshal(out)
 }
 
 // MergedStreetFeature has coordinates + array of schedules (for multi-day segments)
@@ -98,6 +124,19 @@ var dayIndex = map[string]int{
 	"fri": 5, "friday": 5,
 	"sat": 6, "saturday": 6,
 	"hol": 7, "holiday": 7,
+}
+
+// mergeWeekPatterns ORs two week bitmasks together.
+// 0 means "every week", so result is 0 if either input is 0.
+func mergeWeekPatterns(a, b uint8) uint8 {
+	if a == 0 || b == 0 {
+		return 0 // Either is "every week" -> result is every week
+	}
+	result := a | b
+	if result == 0x1f { // All 5 bits set = every week
+		return 0
+	}
+	return result
 }
 
 // Regex patterns for time parsing
@@ -306,6 +345,19 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 			side = s
 		}
 
+		// Week pattern as bitmask (bit 0=week1, bit 1=week2, etc.)
+		var weekPattern uint8
+		for i := 0; i < 5; i++ {
+			key := fmt.Sprintf("week%d", i+1)
+			if val, ok := f.Properties[key].(string); ok && val == "1" {
+				weekPattern |= 1 << i
+			}
+		}
+		// 0x1f (all bits) or 0 both mean "every week" - normalize to 0
+		if weekPattern == 0x1f {
+			weekPattern = 0
+		}
+
 		// Coordinates with reduced precision
 		coords := reduceLineStringCoords(f.Geometry.Coordinates)
 		if coords == nil || len(coords) < 2 {
@@ -320,13 +372,24 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 		// Merge key includes side - L and R are different segments
 		mergeKey := encodedCoords + "|" + side
 
-		// Create schedule
-		schedule := Schedule{D: dayIdx, S: startMin, E: endMin}
+		// Create schedule (include week pattern)
+		schedule := Schedule{D: dayIdx, S: startMin, E: endMin, W: weekPattern}
 
 		// Check if we already have a feature with these coords + side
 		if existing, ok := byCoords[mergeKey]; ok {
-			// Add schedule to existing feature
-			existing.Sc = append(existing.Sc, schedule)
+			// Look for existing schedule with same day and time
+			merged := false
+			for i, sc := range existing.Sc {
+				if sc.D == schedule.D && sc.S == schedule.S && sc.E == schedule.E {
+					// Same day/time: merge week patterns (OR them together)
+					existing.Sc[i].W = mergeWeekPatterns(sc.W, schedule.W)
+					merged = true
+					break
+				}
+			}
+			if !merged {
+				existing.Sc = append(existing.Sc, schedule)
+			}
 		} else {
 			// Create new merged feature
 			mf := &MergedStreetFeature{
@@ -362,6 +425,17 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 	for i, key := range orderedKeys {
 		features = append(features, *byCoords[key])
 		coordToIndex[key] = i
+	}
+
+	// Sort schedules by day, then by week pattern for each feature
+	for i := range features {
+		sort.Slice(features[i].Sc, func(a, b int) bool {
+			if features[i].Sc[a].D != features[i].Sc[b].D {
+				return features[i].Sc[a].D < features[i].Sc[b].D
+			}
+			// Same day: sort by week pattern (empty = every week comes first)
+			return features[i].Sc[a].W < features[i].Sc[b].W
+		})
 	}
 
 	// Build day index

@@ -47,6 +47,20 @@ function formatTime(minutes) {
     return `${hour - 12}PM`;
 }
 
+function formatWeekPattern(pattern) {
+    if (!pattern || pattern === '11111') return '';  // Every week
+    if (pattern === '10101') return '(odd weeks)';
+    if (pattern === '01010') return '(even weeks)';
+    // Build list of specific weeks
+    const weeks = [];
+    for (let i = 0; i < pattern.length; i++) {
+        if (pattern[i] === '1') weeks.push(i + 1);
+    }
+    if (weeks.length === 0) return '';
+    if (weeks.length === 1) return `(week ${weeks[0]})`;
+    return `(weeks ${weeks.join(', ')})`;
+}
+
 export class CustomLayerManager {
     constructor(map, dataLoader) {
         this.map = map;
@@ -347,12 +361,26 @@ export class CustomLayerManager {
 
         // Build schedule lines (new format: props.sc is array of schedules)
         const schedules = props.sc || [];
-        const scheduleLines = schedules.map(sc => {
+
+        // Sort by day of week (0=Sunday through 6=Saturday, 7=Holiday)
+        // and deduplicate identical schedules (including week pattern)
+        const seen = new Set();
+        const sortedSchedules = [...schedules]
+            .sort((a, b) => a.d !== b.d ? a.d - b.d : (a.w || '').localeCompare(b.w || ''))
+            .filter(sc => {
+                const key = `${sc.d}|${sc.s}|${sc.e}|${sc.w || ''}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+                return true;
+            });
+
+        const scheduleLines = sortedSchedules.map(sc => {
             const day = formatDayName(sc.d);
             const fromHour = formatTime(sc.s);
             const toHour = formatTime(sc.e);
             const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
-            return [day, timeRange].filter(Boolean).join(' ');
+            const weekInfo = formatWeekPattern(sc.w);
+            return [day, timeRange, weekInfo].filter(Boolean).join(' ');
         });
 
         // RPP zone info
@@ -387,13 +415,25 @@ export class CustomLayerManager {
 
     /**
      * Create zone popup
+     * @param {Object} props Zone properties
+     * @param {string} color Zone color
+     * @param {boolean} isFirst Whether this is the first zone in a multi-zone popup
+     * @param {boolean} isLast Whether this is the last zone in a multi-zone popup
      */
-    createZoneHoverPopup(props, color) {
+    createZoneHoverPopup(props, color, isFirst = true, isLast = true) {
         const zoneName = props.z;
         const timeLimit = props.hr ? `${props.hr}hr limit` : '';
 
+        // Add position classes for proper border styling in multi-zone popups
+        const positionClasses = [
+            'zone-hover-popup',
+            isFirst ? 'zone-first' : '',
+            isLast ? 'zone-last' : '',
+            (!isFirst || !isLast) ? 'zone-multi' : ''
+        ].filter(Boolean).join(' ');
+
         return `
-            <div class="zone-hover-popup" style="border-color: ${color}">
+            <div class="${positionClasses}" style="border-left-color: ${color}">
                 <strong>RPP Zone ${zoneName || '?'}</strong>
                 ${timeLimit ? `<div class="zone-time-info">${timeLimit}</div>` : ''}
             </div>

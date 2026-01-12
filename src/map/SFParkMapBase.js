@@ -545,33 +545,43 @@ export class SFParkMapBase {
         const visualY = clientY - rect.top;
         const canvasX = visualX * (this.viewport.width / rect.width);
         const canvasY = visualY * (this.viewport.height / rect.height);
-        const latlng = this.viewport.pixelToLatLng(canvasX, canvasY);
+
+        // Convert to quantized coords once - all hit testing uses these
+        const q = this.viewport.pixelToQuantized(canvasX, canvasY);
+        const qt = this.viewport.getQuantizedTransform();
 
         // Hit test point layers first (on top)
-        const blueZone = this._hitTestBlueZone(latlng, canvasX, canvasY);
+        const blueZone = this._hitTestBlueZone(q, canvasX, canvasY, qt);
         if (blueZone) {
             const color = this._blueZoneColorFn(blueZone.props);
             this._showPopup(visualX, visualY, this._blueZonePopupFn(blueZone.props, color));
             return;
         }
 
-        const meter = this._hitTestMeter(latlng, canvasX, canvasY);
+        const meter = this._hitTestMeter(q, canvasX, canvasY, qt);
         if (meter) {
             const color = this._meterColorFn(meter.props);
             this._showPopup(visualX, visualY, this._meterPopupFn(meter.props, color));
             return;
         }
 
-        const segment = this._hitTestStreet(latlng, canvasX, canvasY);
+        const segment = this._hitTestStreet(q, canvasX, canvasY, qt);
         if (segment) {
             this._showPopup(visualX, visualY, this._streetPopupFn(segment.props, segment.color));
             return;
         }
 
-        const zone = this._hitTestZone(latlng);
-        if (zone) {
-            const color = this._zoneColorFn(zone.props);
-            this._showPopup(visualX, visualY, this._zonePopupFn(zone.props, color));
+        const zones = this._hitTestZones(q);
+        if (zones.length > 0) {
+            // Build popup content for all overlapping zones
+            // Mark first/last for CSS styling of continuous borders
+            const contents = zones.map((zone, i) => {
+                const color = this._zoneColorFn(zone.props);
+                const isFirst = i === 0;
+                const isLast = i === zones.length - 1;
+                return this._zonePopupFn(zone.props, color, isFirst, isLast);
+            });
+            this._showPopup(visualX, visualY, contents.join(''));
             return;
         }
 
@@ -582,12 +592,15 @@ export class SFParkMapBase {
         const rect = this.canvas.getBoundingClientRect();
         const x = (e.clientX - rect.left) * (this.viewport.width / rect.width);
         const y = (e.clientY - rect.top) * (this.viewport.height / rect.height);
-        const latlng = this.viewport.pixelToLatLng(x, y);
 
-        const blueZone = this._hitTestBlueZone(latlng, x, y);
-        const meter = blueZone ? null : this._hitTestMeter(latlng, x, y);
-        const segment = (blueZone || meter) ? null : this._hitTestStreet(latlng, x, y);
-        const zone = (blueZone || meter || segment) ? null : this._hitTestZone(latlng);
+        // Convert to quantized coords once
+        const q = this.viewport.pixelToQuantized(x, y);
+        const qt = this.viewport.getQuantizedTransform();
+
+        const blueZone = this._hitTestBlueZone(q, x, y, qt);
+        const meter = blueZone ? null : this._hitTestMeter(q, x, y, qt);
+        const segment = (blueZone || meter) ? null : this._hitTestStreet(q, x, y, qt);
+        const zone = (blueZone || meter || segment) ? null : this._hitTestZone(q);
 
         this.canvas.style.cursor = (blueZone || meter || segment || zone) ? 'pointer' : 'grab';
     }
@@ -615,10 +628,16 @@ export class SFParkMapBase {
         return baseTolerance * 0.33;
     }
 
-    _hitTestStreet(latlng, px, py, baseTolerance = 15) {
+    /**
+     * Hit test streets
+     * @param {{qx: number, qy: number}} q Quantized coordinates
+     * @param {number} px Pixel x coordinate
+     * @param {number} py Pixel y coordinate
+     * @param {Object} qt Quantized transform from viewport.getQuantizedTransform()
+     * @param {number} baseTolerance Base tolerance in pixels
+     */
+    _hitTestStreet(q, px, py, qt, baseTolerance = 15) {
         const tolerance = this._getHitTolerance(baseTolerance);
-        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
-        const qt = this.viewport.getQuantizedTransform();
         const toleranceQ = tolerance / qt.scale;
 
         const nearby = this._streetTree.search({
@@ -645,9 +664,17 @@ export class SFParkMapBase {
         return closestDist <= tolerance ? closest : null;
     }
 
-    _hitTestZone(latlng) {
-        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
+    _hitTestZone(q) {
+        const zones = this._hitTestZones(q);
+        return zones.length > 0 ? zones[0] : null;
+    }
 
+    /**
+     * Hit test all zones at a point (for overlapping zones)
+     * @param {{qx: number, qy: number}} q Quantized coordinates
+     * @returns {Array} Array of matching zones
+     */
+    _hitTestZones(q) {
         const nearby = this._zoneTree.search({
             minX: q.qx,
             minY: q.qy,
@@ -655,26 +682,34 @@ export class SFParkMapBase {
             maxY: q.qy
         });
 
+        const matches = [];
         for (const zone of nearby) {
             const color = this._zoneColorFn(zone.props);
             if (!color) continue;
 
             for (const polygon of zone.rings) {
                 if (this._pointInPolygon(q.qx, q.qy, polygon[0])) {
-                    return zone;
+                    matches.push(zone);
+                    break; // Found match for this zone, move to next
                 }
             }
         }
 
-        return null;
+        return matches;
     }
 
-    _hitTestMeter(latlng, px, py, baseTolerance = 20) {
+    /**
+     * Hit test parking meters
+     * @param {{qx: number, qy: number}} q Quantized coordinates
+     * @param {number} px Pixel x coordinate
+     * @param {number} py Pixel y coordinate
+     * @param {Object} qt Quantized transform
+     * @param {number} baseTolerance Base tolerance in pixels
+     */
+    _hitTestMeter(q, px, py, qt, baseTolerance = 20) {
         if (!this._meterData || this._meterData.length === 0) return null;
 
         const tolerance = this._getHitTolerance(baseTolerance);
-        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
-        const qt = this.viewport.getQuantizedTransform();
         const toleranceQ = tolerance / qt.scale;
 
         const nearby = this._meterTree.search({
@@ -705,12 +740,18 @@ export class SFParkMapBase {
         return closestDist <= tolerance ? closest : null;
     }
 
-    _hitTestBlueZone(latlng, px, py, baseTolerance = 20) {
+    /**
+     * Hit test blue zones
+     * @param {{qx: number, qy: number}} q Quantized coordinates
+     * @param {number} px Pixel x coordinate
+     * @param {number} py Pixel y coordinate
+     * @param {Object} qt Quantized transform
+     * @param {number} baseTolerance Base tolerance in pixels
+     */
+    _hitTestBlueZone(q, px, py, qt, baseTolerance = 20) {
         if (!this._blueZoneData || this._blueZoneData.length === 0) return null;
 
         const tolerance = this._getHitTolerance(baseTolerance);
-        const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
-        const qt = this.viewport.getQuantizedTransform();
         const toleranceQ = tolerance / qt.scale;
 
         const nearby = this._blueZoneTree.search({

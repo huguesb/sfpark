@@ -248,6 +248,24 @@ export class ViewportController {
     }
 
     /**
+     * Convert pixel coordinates to quantized coordinates
+     * Use this for hit testing against quantized geometry
+     *
+     * @param {number} px Pixel x coordinate
+     * @param {number} py Pixel y coordinate
+     * @returns {{qx: number, qy: number}} Quantized coordinates
+     */
+    pixelToQuantized(px, py) {
+        const scale = this._getScale();
+        const worldX = this._topLeftWorld.x + px / scale;
+        const worldY = this._topLeftWorld.y + py / scale;
+        return {
+            qx: (worldX - QUANT_ORIGIN_X) * QUANT_SCALE,
+            qy: (worldY - QUANT_ORIGIN_Y) * QUANT_SCALE
+        };
+    }
+
+    /**
      * Get visible bounds in quantized coordinates (for R-tree queries).
      * Quantized coords = (worldCoord - origin) * scale
      *

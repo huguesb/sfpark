@@ -591,11 +591,11 @@ export class SmartViewController {
 
     /**
      * Get color for a single schedule
-     * @param {Object} schedule Schedule object with d, s, e
+     * @param {Object} schedule Schedule object with d, s, e, w
      * @returns {string} Color hex code
      */
     _getScheduleColor(schedule) {
-        const { d: dayIndex, s: startMin, e: endMin } = schedule;
+        const { d: dayIndex, s: startMin, e: endMin, w: weekPattern } = schedule;
 
         // Validate required fields
         if (dayIndex === undefined || startMin === undefined || endMin === undefined) {
@@ -608,6 +608,8 @@ export class SmartViewController {
         const tomorrowDayIndex = this._cachedTomorrowIndex ?? ((currentDayIndex + 1) % 7);
         const todayIsHoliday = this._cachedTodayIsHoliday ?? false;
         const tomorrowIsHoliday = this._cachedTomorrowIsHoliday ?? false;
+        const weekOfMonth = this._cachedWeekOfMonth ?? 1;
+        const tomorrowWeekOfMonth = this._cachedTomorrowWeekOfMonth ?? 1;
 
         const isHolidaySchedule = dayIndex === 7;
 
@@ -637,8 +639,8 @@ export class SmartViewController {
             return '#81c784';  // Green: Tomorrow is holiday, regular cleaning suspended
         }
 
-        // Same day as sweeping
-        if (dayIndex === currentDayIndex) {
+        // Same day as sweeping - also check week-of-month pattern
+        if (dayIndex === currentDayIndex && this._weekPatternMatches(weekPattern, weekOfMonth)) {
             if (currentMinutes >= startMin && currentMinutes < endMin) {
                 return '#ff0000';  // Red: No parking now
             }
@@ -648,12 +650,12 @@ export class SmartViewController {
             return '#81c784';  // Green: Already done today
         }
 
-        // Sweeping is tomorrow
-        if (dayIndex === tomorrowDayIndex) {
+        // Sweeping is tomorrow - also check week-of-month pattern
+        if (dayIndex === tomorrowDayIndex && this._weekPatternMatches(weekPattern, tomorrowWeekOfMonth)) {
             return '#ffff00';  // Yellow: Sweeping tomorrow
         }
 
-        // Sweeping is 2+ days away
+        // Sweeping is 2+ days away or week pattern doesn't match
         return '#81c784';  // Green: Not until day after tomorrow
     }
 
@@ -892,12 +894,38 @@ export class SmartViewController {
         this._cachedDayIndex = selectedDate.getDay();
         this._cachedTomorrowIndex = (selectedDate.getDay() + 1) % 7;
 
-        // Cache the selected date and tomorrow for holiday checks
+        // Cache week-of-month (1-5) for today and tomorrow
         const tomorrow = new Date(selectedDate);
         tomorrow.setDate(tomorrow.getDate() + 1);
+        this._cachedWeekOfMonth = this._getWeekOfMonth(selectedDate);
+        this._cachedTomorrowWeekOfMonth = this._getWeekOfMonth(tomorrow);
 
+        // Cache holiday status
         this._cachedTodayIsHoliday = this.isHoliday(selectedDate);
         this._cachedTomorrowIsHoliday = this.isHoliday(tomorrow);
+    }
+
+    /**
+     * Get week-of-month (1-5) for a date
+     * Week 1 = days 1-7, Week 2 = days 8-14, etc.
+     * @param {Date} date
+     * @returns {number} 1-5
+     */
+    _getWeekOfMonth(date) {
+        return Math.ceil(date.getDate() / 7);
+    }
+
+    /**
+     * Check if a week pattern includes the given week-of-month
+     * @param {string} pattern Week pattern like "10101" (weeks 1,3,5) or empty (all weeks)
+     * @param {number} weekOfMonth 1-5
+     * @returns {boolean}
+     */
+    _weekPatternMatches(pattern, weekOfMonth) {
+        // Empty pattern = every week
+        if (!pattern) return true;
+        // Check if the bit for this week is set (0-indexed)
+        return pattern[weekOfMonth - 1] === '1';
     }
 
     /**

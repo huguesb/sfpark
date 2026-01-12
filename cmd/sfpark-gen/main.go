@@ -35,8 +35,8 @@ import (
 
 // Version constants - bump when data format changes
 const (
-	// DataVersion: v4 = int32 quantized coordinates
-	DataVersion = 4
+	// DataVersion: v5 = week-of-month pattern in schedules
+	DataVersion = 5
 	// BasemapVersion: v5 = multiple land polygons from OSM boundary (SF mainland + TI/YBI)
 	BasemapVersion = 5
 )
