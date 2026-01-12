@@ -759,7 +759,7 @@ body {
     background: white;
     border-radius: 12px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-    padding: 12px 20px;
+    padding: 10px 14px;
     min-width: 300px;
     max-height: calc(100vh - 20px);
     overflow-y: auto;
@@ -994,9 +994,9 @@ body {
 .simple-settings {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding-top: 12px;
-    margin-top: 12px;
+    gap: 10px;
+    padding-top: 8px;
+    margin-top: 8px;
     border-top: 1px solid var(--border-color);
 }
 
@@ -1024,7 +1024,7 @@ body {
 .date-nav-group {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 0;
 }
 
 .date-nav-btn {
@@ -1036,10 +1036,19 @@ body {
     padding: 0;
     background: var(--bg-gray);
     border: 1px solid var(--border-color);
-    border-radius: 4px;
     cursor: pointer;
     color: var(--text-secondary);
     transition: all 0.15s;
+}
+
+.date-nav-btn:first-child {
+    border-radius: 4px 0 0 4px;
+    border-right: none;
+}
+
+.date-nav-btn:last-child {
+    border-radius: 0 4px 4px 0;
+    border-left: none;
 }
 
 .date-nav-btn:hover {
@@ -1056,8 +1065,8 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     padding: 0;
     margin-left: auto;
     background: var(--bg-gray);
@@ -1079,13 +1088,15 @@ body {
 
 .date-picker {
     width: 120px;
-    padding: 4px 6px;
+    height: 26px;
+    padding: 0 6px;
     font-size: 13px;
     border: 1px solid var(--border-color);
-    border-radius: 4px;
+    border-radius: 0;
+    border-left: none;
+    border-right: none;
     color: var(--text-primary);
     cursor: pointer;
-    margin-left: 4px;
 }
 
 .date-picker:focus {
@@ -1132,8 +1143,9 @@ body {
 
 #predict-time {
     min-width: 80px;
-    padding: 4px 6px;
-    font-size: 14px;
+    height: 26px;
+    padding: 0 6px;
+    font-size: 13px;
     border: 1px solid var(--border-color);
     border-radius: 4px;
 }
@@ -1298,12 +1310,12 @@ body {
     }
 
     .date-nav-group {
-        gap: 1px;
+        gap: 0;
     }
 
     .date-nav-btn {
-        width: 24px;
-        height: 24px;
+        width: 22px;
+        height: 22px;
     }
 
     .date-nav-btn svg {
@@ -1313,14 +1325,18 @@ body {
 
     .date-picker {
         width: 100px;
+        height: 22px;
         font-size: 12px;
-        padding: 3px 4px;
+        padding: 0 4px;
     }
 
     .holiday-indicator {
         min-width: 100px;
-        padding: 3px 6px;
+        height: 22px;
+        padding: 0 6px;
         font-size: 11px;
+        display: inline-flex;
+        align-items: center;
     }
 
     .holiday-indicator::before {
@@ -1330,13 +1346,14 @@ body {
 
     #predict-time {
         min-width: 65px;
+        height: 22px;
         font-size: 12px;
-        padding: 3px 4px;
+        padding: 0 4px;
     }
 
     .reset-btn {
-        width: 24px;
-        height: 24px;
+        width: 22px;
+        height: 22px;
     }
 
     .reset-btn svg {
