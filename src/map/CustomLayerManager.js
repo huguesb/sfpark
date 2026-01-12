@@ -61,6 +61,44 @@ function formatWeekPattern(pattern) {
     return `(weeks ${weeks.join(', ')})`;
 }
 
+/**
+ * Collapse consecutive days into ranges (e.g., [1,2,3,4,5] -> "Mon–Fri")
+ * @param {number[]} days Sorted array of day indices (0-7)
+ * @returns {string} Collapsed day string
+ */
+function collapseDays(days) {
+    if (days.length === 0) return '';
+    if (days.length === 1) return DAY_NAMES[days[0]] || '';
+
+    // Find consecutive runs (only for days 0-6, Holiday=7 is always separate)
+    const runs = [];
+    let runStart = days[0];
+    let runEnd = days[0];
+
+    for (let i = 1; i < days.length; i++) {
+        const day = days[i];
+        // Continue run if consecutive and both are regular weekdays (0-6)
+        if (day === runEnd + 1 && runEnd < 6 && day <= 6) {
+            runEnd = day;
+        } else {
+            runs.push([runStart, runEnd]);
+            runStart = day;
+            runEnd = day;
+        }
+    }
+    runs.push([runStart, runEnd]);
+
+    // Format runs
+    return runs.map(([start, end]) => {
+        if (start === end) {
+            return DAY_NAMES[start] || '';
+        }
+        // Use short names for ranges
+        const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Holiday'];
+        return `${SHORT_DAYS[start]}–${SHORT_DAYS[end]}`;
+    }).join(', ');
+}
+
 export class CustomLayerManager {
     constructor(map, dataLoader) {
         this.map = map;
@@ -362,26 +400,35 @@ export class CustomLayerManager {
         // Build schedule lines (new format: props.sc is array of schedules)
         const schedules = props.sc || [];
 
-        // Sort by day of week (0=Sunday through 6=Saturday, 7=Holiday)
-        // and deduplicate identical schedules (including week pattern)
-        const seen = new Set();
-        const sortedSchedules = [...schedules]
-            .sort((a, b) => a.d !== b.d ? a.d - b.d : (a.w || '').localeCompare(b.w || ''))
-            .filter(sc => {
-                const key = `${sc.d}|${sc.s}|${sc.e}|${sc.w || ''}`;
-                if (seen.has(key)) return false;
-                seen.add(key);
-                return true;
-            });
+        // Group schedules by (time, week pattern, holiday flag) to collapse days
+        const groups = new Map();
+        for (const sc of schedules) {
+            const key = `${sc.s}|${sc.e}|${sc.w || ''}|${sc.h || 0}`;
+            if (!groups.has(key)) {
+                groups.set(key, { s: sc.s, e: sc.e, w: sc.w, h: sc.h, days: new Set() });
+            }
+            groups.get(key).days.add(sc.d);
+        }
 
-        const scheduleLines = sortedSchedules.map(sc => {
-            const day = formatDayName(sc.d);
-            const fromHour = formatTime(sc.s);
-            const toHour = formatTime(sc.e);
-            const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
-            const weekInfo = formatWeekPattern(sc.w);
-            return [day, timeRange, weekInfo].filter(Boolean).join(' ');
-        });
+        // Convert groups to schedule lines, sorted by earliest day then start time
+        const scheduleLines = [...groups.values()]
+            .map(g => ({
+                ...g,
+                days: [...g.days].sort((a, b) => a - b),
+                minDay: Math.min(...g.days)
+            }))
+            .sort((a, b) => a.minDay !== b.minDay ? a.minDay - b.minDay : a.s - b.s)
+            .map(g => {
+                const dayStr = collapseDays(g.days);
+                const fromHour = formatTime(g.s);
+                const toHour = formatTime(g.e);
+                const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
+                const weekInfo = formatWeekPattern(g.w);
+                // Only show "(incl. holidays)" for regular weekdays, not for Holiday schedules
+                const isHolidaySchedule = g.days.length === 1 && g.days[0] === 7;
+                const holidayInfo = g.h && !isHolidaySchedule ? '(incl. holidays)' : '';
+                return [dayStr, timeRange, weekInfo, holidayInfo].filter(Boolean).join(' ');
+            });
 
         // RPP zone info
         let rppInfo = '';

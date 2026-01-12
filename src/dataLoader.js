@@ -20,8 +20,8 @@ export const QUANT_SCALE = 1 << 24; // 16,777,216
 export class DataLoader {
     constructor() {
         // Expected data format versions (must match server-side)
-        // Version 5: week-of-month pattern in schedules
-        this.EXPECTED_DATA_VERSION = 5;
+        // Version 6: holiday continuation flag in schedules
+        this.EXPECTED_DATA_VERSION = 6;
         // Version 5: multiple land polygons from OSM boundary (SF mainland + TI/YBI)
         this.EXPECTED_BASEMAP_VERSION = 5;
 

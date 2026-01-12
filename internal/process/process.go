@@ -40,15 +40,17 @@ type Schedule struct {
 	S int   `json:"s"` // startMin (minutes since midnight)
 	E int   `json:"e"` // endMin
 	W uint8 `json:"-"` // weeks bitmask: bit 0=week1, bit 1=week2, etc. (0 or 0x1f = every week)
+	H bool  `json:"-"` // true if schedule continues on holidays (not suspended)
 }
 
-// MarshalJSON custom marshaler to convert W bitmask to string
+// MarshalJSON custom marshaler to convert W bitmask to string and H to int
 func (s Schedule) MarshalJSON() ([]byte, error) {
 	type scheduleJSON struct {
 		D int    `json:"d"`
 		S int    `json:"s"`
 		E int    `json:"e"`
 		W string `json:"w,omitempty"`
+		H int    `json:"h,omitempty"` // 1 if continues on holidays, omitted if suspended
 	}
 	out := scheduleJSON{D: s.D, S: s.S, E: s.E}
 	if s.W != 0 && s.W != 0x1f {
@@ -62,6 +64,9 @@ func (s Schedule) MarshalJSON() ([]byte, error) {
 			}
 		}
 		out.W = string(w)
+	}
+	if s.H {
+		out.H = 1
 	}
 	return json.Marshal(out)
 }
@@ -358,6 +363,12 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 			weekPattern = 0
 		}
 
+		// Holidays flag: "1" means schedule continues on holidays (not suspended)
+		continuesOnHoliday := false
+		if val, ok := f.Properties["holidays"].(string); ok && val == "1" {
+			continuesOnHoliday = true
+		}
+
 		// Coordinates with reduced precision
 		coords := reduceLineStringCoords(f.Geometry.Coordinates)
 		if coords == nil || len(coords) < 2 {
@@ -372,8 +383,8 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 		// Merge key includes side - L and R are different segments
 		mergeKey := encodedCoords + "|" + side
 
-		// Create schedule (include week pattern)
-		schedule := Schedule{D: dayIdx, S: startMin, E: endMin, W: weekPattern}
+		// Create schedule (include week pattern and holiday flag)
+		schedule := Schedule{D: dayIdx, S: startMin, E: endMin, W: weekPattern, H: continuesOnHoliday}
 
 		// Check if we already have a feature with these coords + side
 		if existing, ok := byCoords[mergeKey]; ok {
@@ -381,8 +392,9 @@ func ProcessStreetSweepingMerged(input *fetch.GeoJSON, rppZones []RPPZone) (*Mer
 			merged := false
 			for i, sc := range existing.Sc {
 				if sc.D == schedule.D && sc.S == schedule.S && sc.E == schedule.E {
-					// Same day/time: merge week patterns (OR them together)
+					// Same day/time: merge week patterns and holiday flags (OR them together)
 					existing.Sc[i].W = mergeWeekPatterns(sc.W, schedule.W)
+					existing.Sc[i].H = existing.Sc[i].H || schedule.H
 					merged = true
 					break
 				}

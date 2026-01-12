@@ -631,11 +631,12 @@ export class SmartViewController {
         }
 
         // Regular schedule logic (non-holiday features)
-        // On holidays, regular cleaning is suspended
-        if (todayIsHoliday && dayIndex === currentDayIndex) {
+        // On holidays, regular cleaning is suspended UNLESS h=1 (continues on holidays)
+        const continuesOnHoliday = schedule.h === 1;
+        if (todayIsHoliday && dayIndex === currentDayIndex && !continuesOnHoliday) {
             return '#81c784';  // Green: Holiday, regular cleaning suspended
         }
-        if (tomorrowIsHoliday && dayIndex === tomorrowDayIndex) {
+        if (tomorrowIsHoliday && dayIndex === tomorrowDayIndex && !continuesOnHoliday) {
             return '#81c784';  // Green: Tomorrow is holiday, regular cleaning suspended
         }
 
