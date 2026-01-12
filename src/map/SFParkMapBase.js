@@ -601,7 +601,22 @@ export class SFParkMapBase {
     // Hit Testing
     // =========================================================================
 
-    _hitTestStreet(latlng, px, py, tolerance = 15) {
+    /**
+     * Get zoom-adjusted hit tolerance
+     * At high zoom (zoomed in), use full tolerance
+     * At low zoom (zoomed out), use reduced tolerance to avoid false positives
+     */
+    _getHitTolerance(baseTolerance) {
+        const zoom = this.viewport.zoom;
+        // Full tolerance at zoom 16+, scales down to 1/3 at zoom 10
+        if (zoom >= 16) return baseTolerance;
+        if (zoom >= 14) return baseTolerance * 0.75;
+        if (zoom >= 12) return baseTolerance * 0.5;
+        return baseTolerance * 0.33;
+    }
+
+    _hitTestStreet(latlng, px, py, baseTolerance = 15) {
+        const tolerance = this._getHitTolerance(baseTolerance);
         const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
         const qt = this.viewport.getQuantizedTransform();
         const toleranceQ = tolerance / qt.scale;
@@ -654,9 +669,10 @@ export class SFParkMapBase {
         return null;
     }
 
-    _hitTestMeter(latlng, px, py, tolerance = 20) {
+    _hitTestMeter(latlng, px, py, baseTolerance = 20) {
         if (!this._meterData || this._meterData.length === 0) return null;
 
+        const tolerance = this._getHitTolerance(baseTolerance);
         const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
         const qt = this.viewport.getQuantizedTransform();
         const toleranceQ = tolerance / qt.scale;
@@ -689,9 +705,10 @@ export class SFParkMapBase {
         return closestDist <= tolerance ? closest : null;
     }
 
-    _hitTestBlueZone(latlng, px, py, tolerance = 20) {
+    _hitTestBlueZone(latlng, px, py, baseTolerance = 20) {
         if (!this._blueZoneData || this._blueZoneData.length === 0) return null;
 
+        const tolerance = this._getHitTolerance(baseTolerance);
         const q = this.viewport.latLngToQuantized(latlng.lat, latlng.lng);
         const qt = this.viewport.getQuantizedTransform();
         const toleranceQ = tolerance / qt.scale;

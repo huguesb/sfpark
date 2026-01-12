@@ -217,13 +217,68 @@ function signedArea(coords) {
 }
 
 /**
- * Simple polygon triangulation using ear clipping
- * Input: flat array [x0,y0,x1,y1,...] of polygon ring
- * Output: array of triangle vertex indices
- *
- * Handles both CW and CCW winding orders by detecting orientation first.
+ * Check if polygon is convex
+ * All cross products of consecutive edges should have the same sign
+ */
+function isConvex(coords) {
+    const n = coords.length / 2;
+    if (n < 3) return false;
+
+    let sign = 0;
+    for (let i = 0; i < n; i++) {
+        const i1 = (i + 1) % n;
+        const i2 = (i + 2) % n;
+
+        const ax = coords[i * 2], ay = coords[i * 2 + 1];
+        const bx = coords[i1 * 2], by = coords[i1 * 2 + 1];
+        const cx = coords[i2 * 2], cy = coords[i2 * 2 + 1];
+
+        const cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+
+        if (sign === 0) {
+            sign = cross > 0 ? 1 : cross < 0 ? -1 : 0;
+        } else if ((cross > 0 && sign < 0) || (cross < 0 && sign > 0)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Simple fan triangulation for convex polygons
+ * Uses first vertex as fan center
+ */
+function triangulateFan(n) {
+    const indices = [];
+    for (let i = 1; i < n - 1; i++) {
+        indices.push(0, i, i + 1);
+    }
+    return indices;
+}
+
+/**
+ * Polygon triangulation
+ * Uses fan triangulation for convex polygons (faster, more reliable)
+ * Falls back to ear clipping for concave polygons
  */
 function triangulate(coords) {
+    const n = coords.length / 2;
+    if (n < 3) return [];
+
+    // For convex polygons, use simple fan triangulation
+    if (isConvex(coords)) {
+        return triangulateFan(n);
+    }
+
+    // For concave polygons, use ear clipping
+    return triangulateEarClip(coords);
+}
+
+/**
+ * Ear clipping triangulation for concave polygons
+ */
+function triangulateEarClip(coords) {
     const n = coords.length / 2;
     if (n < 3) return [];
 
@@ -253,7 +308,13 @@ function triangulate(coords) {
                 break;
             }
         }
-        if (!earFound) break;
+        if (!earFound) {
+            // Fallback: if ear clipping fails, try fan triangulation as last resort
+            // This may produce incorrect results for concave polygons, but at least
+            // something will be drawn
+            console.warn('Ear clipping failed, falling back to fan triangulation');
+            return triangulateFan(n);
+        }
     }
 
     // Add remaining triangle
