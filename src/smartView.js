@@ -296,8 +296,9 @@ export class SmartViewController {
         // Update holiday indicator
         this.updateHolidayIndicator(this.predictedDate);
 
-        // Update cached values for color calculations
+        // Update cached values and refresh colors
         this._cacheCurrentTime();
+        this.refreshStreetSweeping();
     }
 
     /**
