@@ -525,6 +525,23 @@ export class DataLoader {
     }
 
     /**
+     * Fetch both main data and basemap in parallel.
+     * Call this early to maximize parallelism.
+     * @returns {Promise<{data: Object, basemap: Object}>}
+     */
+    async fetchAllParallel() {
+        __PERF__ && console.time('⏱ fetch:parallel');
+
+        const [data, basemap] = await Promise.all([
+            this.fetchPreprocessedData(),
+            this.fetchBasemap()
+        ]);
+
+        __PERF__ && console.timeEnd('⏱ fetch:parallel');
+        return { data, basemap };
+    }
+
+    /**
      * Load all data in background on page load.
      * Reports status via callback for each layer.
      * @param {Function} onLayerReady Callback: (layerName, hasValidData) => void

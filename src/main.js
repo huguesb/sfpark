@@ -113,6 +113,10 @@ async function init() {
         app.dataLoader = new DataLoader();
         console.log('Data loader initialized');
 
+        // Start fetching both data files in parallel immediately
+        // Subsequent calls from CustomLayerManager and loadAllData will reuse these promises
+        app.dataLoader.fetchAllParallel();
+
         // Initialize geolocation and layer manager
         app.geolocation = new CustomGeolocationController(app.map);
         app.layerManager = new CustomLayerManager(app.map, app.dataLoader);
