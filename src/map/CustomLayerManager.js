@@ -4,7 +4,7 @@
  * Manages layer visibility, data loading, and color functions.
  */
 
-import { showToast } from '../utils.js';
+import { showToast, formatMinutesToTime } from '../utils.js';
 
 // Day colors (same as layers.js)
 const DAY_COLORS = [
@@ -36,15 +36,6 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 
 function formatDayName(dayIndex) {
     return DAY_NAMES[dayIndex] ?? '';
-}
-
-function formatTime(minutes) {
-    if (minutes === undefined || minutes === null) return '';
-    const hour = Math.floor(minutes / 60);
-    if (hour === 0) return '12AM';
-    if (hour === 12) return '12PM';
-    if (hour < 12) return `${hour}AM`;
-    return `${hour - 12}PM`;
 }
 
 function formatWeekPattern(pattern) {
@@ -420,8 +411,8 @@ export class CustomLayerManager {
             .sort((a, b) => a.minDay !== b.minDay ? a.minDay - b.minDay : a.s - b.s)
             .map(g => {
                 const dayStr = collapseDays(g.days);
-                const fromHour = formatTime(g.s);
-                const toHour = formatTime(g.e);
+                const fromHour = formatMinutesToTime(g.s);
+                const toHour = formatMinutesToTime(g.e);
                 const timeRange = fromHour && toHour ? `${fromHour}–${toHour}` : '';
                 const weekInfo = formatWeekPattern(g.w);
                 // Only show "(incl. holidays)" if Holiday (day 7) isn't already in the schedule

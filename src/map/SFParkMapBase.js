@@ -15,16 +15,8 @@
  * - _applyCSSTransform() / _resetCSSTransform() - Optional CSS transform for smooth panning
  */
 
-import { ViewportController } from './ViewportController.js';
+import { ViewportController, SF_BOUNDS } from './ViewportController.js';
 import RBush from 'rbush';
-
-// SF bounds for constraining the viewport
-export const SF_BOUNDS = {
-    south: 37.70,
-    north: 37.84,
-    west: -122.53,
-    east: -122.35
-};
 
 // Color constants for street data
 export const GREEN_COLOR = '#81c784';

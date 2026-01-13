@@ -4,30 +4,18 @@
  */
 
 /**
- * Format a date/time string
- * @param {Date|string|number} date Date to format
- * @returns {string} Formatted date string
+ * Format minutes since midnight to human-readable hour string (e.g., "9AM", "6PM")
+ * Used for street cleaning schedules and parking restrictions.
+ * @param {number} minutes Minutes since midnight (0-1439)
+ * @returns {string} Formatted time like "9AM" or "6PM", or empty string if invalid
  */
-export function formatDate(date) {
-    const d = new Date(date);
-    return d.toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric'
-    });
-}
-
-/**
- * Format a time string
- * @param {Date|string|number} date Date to format
- * @returns {string} Formatted time string
- */
-export function formatTime(date) {
-    const d = new Date(date);
-    return d.toLocaleTimeString('en-US', {
-        hour: 'numeric',
-        minute: '2-digit'
-    });
+export function formatMinutesToTime(minutes) {
+    if (minutes === undefined || minutes === null) return '';
+    const hour = Math.floor(minutes / 60);
+    if (hour === 0) return '12AM';
+    if (hour === 12) return '12PM';
+    if (hour < 12) return `${hour}AM`;
+    return `${hour - 12}PM`;
 }
 
 /**
@@ -97,39 +85,6 @@ export function extractUniqueValues(data, propertyPath) {
  */
 function getNestedProperty(obj, path) {
     return path.split('.').reduce((current, key) => current?.[key], obj);
-}
-
-/**
- * Check if a point is within SF bounds
- * @param {number} lat Latitude
- * @param {number} lng Longitude
- * @returns {boolean} True if within SF bounds
- */
-export function isWithinSFBounds(lat, lng) {
-    return lat >= 37.70 && lat <= 37.84 && lng >= -122.53 && lng <= -122.35;
-}
-
-/**
- * Calculate distance between two points (haversine formula)
- * @param {number} lat1 Latitude of point 1
- * @param {number} lng1 Longitude of point 1
- * @param {number} lat2 Latitude of point 2
- * @param {number} lng2 Longitude of point 2
- * @returns {number} Distance in meters
- */
-export function calculateDistance(lat1, lng1, lat2, lng2) {
-    const R = 6371e3; // Earth's radius in meters
-    const φ1 = lat1 * Math.PI / 180;
-    const φ2 = lat2 * Math.PI / 180;
-    const Δφ = (lat2 - lat1) * Math.PI / 180;
-    const Δλ = (lng2 - lng1) * Math.PI / 180;
-
-    const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-        Math.cos(φ1) * Math.cos(φ2) *
-        Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-    return R * c;
 }
 
 // =========================================================================

@@ -7,8 +7,9 @@
 
 import { QUANT_ORIGIN_X, QUANT_ORIGIN_Y, QUANT_SCALE } from '../dataLoader.js';
 
-// SF Bay Area bounds (expanded 10% on each side for comfortable panning)
-const SF_BOUNDS = {
+// SF Bay Area bounds (expanded ~10% on each side for comfortable panning)
+// Used to constrain viewport so users can't pan too far from SF
+export const SF_BOUNDS = {
     south: 37.686,
     north: 37.854,
     west: -122.548,
@@ -19,7 +20,9 @@ const DEFAULT_CENTER = { lat: 37.7749, lng: -122.4194 };
 const DEFAULT_ZOOM = 13;
 const MIN_ZOOM = 11;
 const MAX_ZOOM = 18;
-const TILE_SIZE = 256;
+
+// Web Mercator tile size at zoom 0 (standard for web maps)
+export const TILE_SIZE = 256;
 
 export class ViewportController {
     constructor(canvas, options = {}) {

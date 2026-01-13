@@ -106,12 +106,6 @@ type BBox struct {
 	MinLat, MaxLat float64
 }
 
-// contains checks if a point is within the bounding box
-func (b BBox) contains(p Point) bool {
-	return p.Lng >= b.MinLng && p.Lng <= b.MaxLng &&
-		p.Lat >= b.MinLat && p.Lat <= b.MaxLat
-}
-
 // overlaps checks if two bounding boxes overlap
 func (b BBox) overlaps(other BBox) bool {
 	return b.MinLng <= other.MaxLng && b.MaxLng >= other.MinLng &&
@@ -162,13 +156,6 @@ func NewRPPZone(zone string, hrLimit int, hull []Point) RPPZone {
 	}
 }
 
-// ComputeZoneBBoxes pre-computes bounding boxes for all zones.
-// Deprecated: Use NewRPPZone instead, which computes bbox automatically.
-func ComputeZoneBBoxes(zones []RPPZone) {
-	for i := range zones {
-		zones[i].bbox = computeBBox(zones[i].Hull)
-	}
-}
 
 // pointInPolygon checks if a point is inside a polygon using ray casting
 func pointInPolygon(p Point, polygon []Point) bool {

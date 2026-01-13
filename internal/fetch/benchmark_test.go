@@ -11,35 +11,43 @@ import (
 	"time"
 )
 
-// BenchmarkFetchGeoJSON benchmarks GeoJSON fetching with simulated server
-func BenchmarkFetchGeoJSON(b *testing.B) {
+// BenchmarkFetchWithCache benchmarks cached fetching with simulated server
+func BenchmarkFetchWithCache(b *testing.B) {
 	// Create a test server that returns realistic-sized GeoJSON
 	sampleData := generateSampleGeoJSON(1000) // 1000 features
+	etag := `"bench-etag"`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(sampleData)
 	}))
 	defer server.Close()
 
-	f := NewFetcher(30 * time.Second)
+	tmpDir := b.TempDir()
+	f := &Fetcher{
+		client:   &http.Client{Timeout: 30 * time.Second},
+		cacheDir: tmpDir,
+	}
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := f.fetchGeoJSON(server.URL)
+		_, err := f.fetchWithCache(server.URL, "bench-resource")
 		if err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
-// BenchmarkFetchWithETag benchmarks conditional fetching with ETags
-func BenchmarkFetchWithETag(b *testing.B) {
+// BenchmarkFetchWithCacheConditional benchmarks conditional fetching with ETags
+func BenchmarkFetchWithCacheConditional(b *testing.B) {
 	sampleData := generateSampleGeoJSON(1000)
 	etag := `"abc123"`
-	requestCount := 0
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestCount++
 		// Check If-None-Match header
 		if r.Header.Get("If-None-Match") == etag {
 			w.WriteHeader(http.StatusNotModified)
@@ -51,12 +59,19 @@ func BenchmarkFetchWithETag(b *testing.B) {
 	}))
 	defer server.Close()
 
-	f := NewFetcher(30 * time.Second)
+	tmpDir := b.TempDir()
+	f := &Fetcher{
+		client:   &http.Client{Timeout: 30 * time.Second},
+		cacheDir: tmpDir,
+	}
+
+	// Prime the cache
+	f.fetchWithCache(server.URL, "conditional-resource")
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		// First request gets full data, subsequent ones get 304
-		_, _, err := f.fetchGeoJSONWithETag(server.URL, etag)
+		// Subsequent requests get 304 and use cached data
+		_, err := f.fetchWithCache(server.URL, "conditional-resource")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -125,7 +140,7 @@ func jsonUnmarshal(data []byte, v interface{}) error {
 	return json.Unmarshal(data, v)
 }
 
-// TestETagCachingBasic tests basic ETag request/response handling
+// TestETagCachingBasic tests basic ETag request/response handling via fetchWithCache
 func TestETagCachingBasic(t *testing.T) {
 	sampleData := []byte(`{"type":"FeatureCollection","features":[]}`)
 	etag := `"test-etag-123"`
@@ -143,32 +158,32 @@ func TestETagCachingBasic(t *testing.T) {
 	}))
 	defer server.Close()
 
-	f := NewFetcher(30 * time.Second)
+	tmpDir := t.TempDir()
+	f := &Fetcher{
+		client:   &http.Client{Timeout: 30 * time.Second},
+		cacheDir: tmpDir,
+	}
 
-	// First request - should get full data and ETag
-	data, newETag, err := f.fetchGeoJSONWithETag(server.URL, "")
+	// First request - should get full data
+	body1, err := f.fetchWithCache(server.URL, "etag-test")
 	if err != nil {
 		t.Fatalf("First fetch failed: %v", err)
 	}
-	if data == nil {
-		t.Fatal("Expected data on first fetch")
+	if string(body1) != string(sampleData) {
+		t.Fatalf("Expected data %q, got %q", sampleData, body1)
 	}
-	if newETag != etag {
-		t.Fatalf("Expected ETag %q, got %q", etag, newETag)
+	if requestCount != 1 {
+		t.Fatalf("Expected 1 request, got %d", requestCount)
 	}
 
-	// Second request with ETag - should get 304 Not Modified
-	data, newETag, err = f.fetchGeoJSONWithETag(server.URL, etag)
+	// Second request - should get 304 and use cached data
+	body2, err := f.fetchWithCache(server.URL, "etag-test")
 	if err != nil {
 		t.Fatalf("Second fetch failed: %v", err)
 	}
-	if data != nil {
-		t.Fatal("Expected nil data on 304 response")
+	if string(body2) != string(sampleData) {
+		t.Fatalf("Expected cached data %q, got %q", sampleData, body2)
 	}
-	if newETag != etag {
-		t.Fatalf("Expected ETag %q to be preserved, got %q", etag, newETag)
-	}
-
 	if requestCount != 2 {
 		t.Fatalf("Expected 2 requests, got %d", requestCount)
 	}

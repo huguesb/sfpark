@@ -803,12 +803,6 @@ func latLngToWorld(lat, lng float64) (float64, float64) {
 	return x, y
 }
 
-// roundWorld rounds world coordinate to 6 decimal places
-// At zoom 18, 1 pixel = 256/2^18 ≈ 0.000001, so 6 decimals gives sub-pixel precision
-func roundWorld(coord float64) float64 {
-	return math.Round(coord*1000000) / 1000000
-}
-
 // latLngCoordsToWorld converts a slice of [lng, lat] coords to [x, y] world coords
 func latLngCoordsToWorld(coords [][]float64) [][]float64 {
 	result := make([][]float64, len(coords))
@@ -1014,73 +1008,6 @@ func ProcessOSMBasemap(input *fetch.OverpassResponse) (roads, parks, water []Bas
 	}
 
 	return roads, parks, water, nil
-}
-
-// ProcessTIGERBoundary converts Census TIGER GeoJSON to encoded land polygons
-func ProcessTIGERBoundary(input *fetch.TIGERResponse) ([]string, error) {
-	if input == nil || len(input.Features) == 0 {
-		return nil, fmt.Errorf("no TIGER features")
-	}
-
-	var result []string
-
-	for _, feature := range input.Features {
-		geomType := feature.Geometry.Type
-
-		if geomType == "MultiPolygon" {
-			// Parse [[[lng,lat], ...], ...] for each polygon
-			var multiPoly [][][][]float64
-			if err := json.Unmarshal(feature.Geometry.Coordinates, &multiPoly); err != nil {
-				return nil, fmt.Errorf("failed to parse MultiPolygon: %w", err)
-			}
-
-			for i, poly := range multiPoly {
-				if len(poly) == 0 || len(poly[0]) < 3 {
-					continue
-				}
-				// Use outer ring only (first ring)
-				ring := poly[0]
-				log.Printf("  Polygon %d: %d coordinates", i, len(ring))
-
-				// Convert [lng, lat] to world coords
-				worldCoords := make([][]float64, len(ring))
-				for j, coord := range ring {
-					lng, lat := coord[0], coord[1]
-					x, y := latLngToWorld(lat, lng)
-					worldCoords[j] = []float64{x, y}
-				}
-
-				encoded := encodeCoords(worldCoords)
-				result = append(result, encoded)
-			}
-		} else if geomType == "Polygon" {
-			var poly [][][]float64
-			if err := json.Unmarshal(feature.Geometry.Coordinates, &poly); err != nil {
-				return nil, fmt.Errorf("failed to parse Polygon: %w", err)
-			}
-
-			if len(poly) > 0 && len(poly[0]) >= 3 {
-				ring := poly[0]
-				log.Printf("  Polygon: %d coordinates", len(ring))
-
-				worldCoords := make([][]float64, len(ring))
-				for j, coord := range ring {
-					lng, lat := coord[0], coord[1]
-					x, y := latLngToWorld(lat, lng)
-					worldCoords[j] = []float64{x, y}
-				}
-
-				encoded := encodeCoords(worldCoords)
-				result = append(result, encoded)
-			}
-		}
-	}
-
-	if len(result) == 0 {
-		return nil, fmt.Errorf("no valid polygons in TIGER data")
-	}
-
-	return result, nil
 }
 
 // SF coastline bounding box - filter out elements outside this

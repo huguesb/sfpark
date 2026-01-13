@@ -445,19 +445,6 @@ export class DataLoader {
     }
 
     /**
-     * Format minutes since midnight to human-readable hour string
-     * @param {number} minutes Minutes since midnight
-     * @returns {string} Formatted time like "9AM" or "6PM"
-     */
-    formatHour(minutes) {
-        const hour = Math.floor(minutes / 60);
-        if (hour === 0) return '12AM';
-        if (hour === 12) return '12PM';
-        if (hour < 12) return `${hour}AM`;
-        return `${hour - 12}PM`;
-    }
-
-    /**
      * Fetch parking regulations data (RPP zones)
      * @returns {Promise<Object>} {features: [{rings, z, hr, ...}]}
      */
