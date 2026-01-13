@@ -114,7 +114,7 @@ type cacheMetadata struct {
 // GenerationRecord tracks what inputs produced what output.
 // Embedded in output JSON for self-describing builds - no separate cache needed.
 type GenerationRecord struct {
-	GitCommit   string            `json:"git_commit"`   // Git commit of the executable
+	VCSRevision string            `json:"vcs_rev"`      // VCS revision (jj change+commit or git commit)
 	DataVersion int               `json:"data_version"` // Data format version
 	InputHashes map[string]string `json:"input_hashes"` // name -> SHA256 of each input
 }
@@ -282,17 +282,17 @@ func (f *Fetcher) CheckETagsOnly() (allUnchanged bool, err error) {
 
 // CanSkipGeneration checks if we can skip generation entirely.
 // Returns true if: output file exists with valid embedded GenerationRecord,
-// git commit and data version match, input hashes match cache, and all ETags return 304.
-func (f *Fetcher) CanSkipGeneration(gitCommit string, dataVersion int, outputPath string) (bool, string) {
+// VCS revision and data version match, input hashes match cache, and all ETags return 304.
+func (f *Fetcher) CanSkipGeneration(vcsRevision string, dataVersion int, outputPath string) (bool, string) {
 	// Load generation record embedded in output file
 	prev := LoadGenerationFromOutput(outputPath)
 	if prev == nil {
 		return false, "no generation record in output file"
 	}
 
-	// Check git commit
-	if prev.GitCommit != gitCommit {
-		return false, fmt.Sprintf("git commit changed: %s -> %s", prev.GitCommit, gitCommit)
+	// Check VCS revision
+	if prev.VCSRevision != vcsRevision {
+		return false, fmt.Sprintf("vcs revision changed: %s -> %s", prev.VCSRevision, vcsRevision)
 	}
 
 	// Check data version

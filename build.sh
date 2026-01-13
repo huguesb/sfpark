@@ -24,7 +24,16 @@ mkdir -p "$DIST_DIR/www"
 
 # Build Go binary
 echo "Building sfpark-gen..."
-CGO_ENABLED=0 go build -ldflags="-s -w" -o "$DIST_DIR/sfpark-gen" ./cmd/sfpark-gen
+# Get version from jj (preferred) or git as fallback
+if command -v jj &>/dev/null && jj root &>/dev/null 2>&1; then
+    # Use jj change id (stable across rebases) + short commit for uniqueness
+    # --ignore-working-copy avoids snapshot errors on read-only filesystems
+    VCS_REV=$(jj log -r @ --no-graph --ignore-working-copy -T 'change_id.short() ++ " " ++ commit_id.short()' 2>/dev/null) || \
+    VCS_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+else
+    VCS_REV=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+fi
+CGO_ENABLED=0 go build -ldflags="-s -w -X 'main.VCSRevision=$VCS_REV'" -o "$DIST_DIR/sfpark-gen" ./cmd/sfpark-gen
 
 # Install JS dependencies (rbush for spatial indexing)
 echo "Installing JS dependencies..."

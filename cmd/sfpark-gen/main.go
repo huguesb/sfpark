@@ -41,8 +41,9 @@ const (
 	BasemapVersion = 5
 )
 
-// Build info - set via ldflags: -ldflags "-X main.GitCommit=$(git rev-parse --short HEAD)"
-var GitCommit = "dev"
+// Build info - set via ldflags at build time (see build.sh)
+// With jj: "change_id commit_id", with git: "commit_id", fallback: "unknown"
+var VCSRevision = "dev"
 
 // SlimOutput is the top-level structure for the slim format.
 type SlimOutput struct {
@@ -64,9 +65,9 @@ func main() {
 	// Handle -version flag
 	if *showVersion {
 		versionInfo := map[string]interface{}{
-			"data":       DataVersion,
-			"basemap":    BasemapVersion,
-			"git_commit": GitCommit,
+			"data":    DataVersion,
+			"basemap": BasemapVersion,
+			"vcs_rev": VCSRevision,
 		}
 		json.NewEncoder(os.Stdout).Encode(versionInfo)
 		return
@@ -78,7 +79,7 @@ func main() {
 	}
 
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
-	log.Printf("sfpark-gen: Starting data generation (git: %s)...", GitCommit)
+	log.Printf("sfpark-gen: Starting data generation (rev: %s)...", VCSRevision)
 
 	startTime := time.Now()
 
@@ -92,7 +93,7 @@ func main() {
 
 	// Quick check: can we skip main data generation entirely?
 	if generateData {
-		if canSkip, reason := fetcher.CanSkipGeneration(GitCommit, DataVersion, outputPath); canSkip {
+		if canSkip, reason := fetcher.CanSkipGeneration(VCSRevision, DataVersion, outputPath); canSkip {
 			log.Printf("Skipping generation: %s", reason)
 			log.Printf("Output file is up-to-date: %s", outputPath)
 			elapsed := time.Since(startTime)
@@ -115,7 +116,7 @@ func main() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := generateMainData(fetcher, *outputBase, *pretty, GitCommit, DataVersion); err != nil {
+			if err := generateMainData(fetcher, *outputBase, *pretty, VCSRevision, DataVersion); err != nil {
 				errChan <- fmt.Errorf("main data: %w", err)
 			}
 		}()
@@ -146,7 +147,7 @@ func main() {
 }
 
 // generateMainData fetches and processes the main data file (street sweeping, meters, zones)
-func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool, gitCommit string, dataVersion int) error {
+func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool, vcsRevision string, dataVersion int) error {
 	log.Println("Fetching data from APIs...")
 	fetchStart := time.Now()
 	results, err := fetcher.FetchAll()
@@ -224,7 +225,7 @@ func generateMainData(fetcher *fetch.Fetcher, outputBase string, pretty bool, gi
 		Version: DataVersion,
 		Layers:  slimLayers,
 		Generation: &fetch.GenerationRecord{
-			GitCommit:   gitCommit,
+			VCSRevision: vcsRevision,
 			DataVersion: dataVersion,
 			InputHashes: fetcher.GetCurrentInputHashes(),
 		},
