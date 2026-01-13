@@ -3,7 +3,7 @@
  *
  * Loads a single pre-processed JSON file containing all layers:
  * - Times pre-parsed to integers (no regex needed)
- * - Coordinates encoded as base64 Float64 for efficient transfer
+ * - Coordinates encoded as base64 int32 (quantized) for efficient transfer
  * - RPP zones aggregated to convex hull polygons
  *
  * See CLAUDE.md for data format details.
@@ -15,7 +15,14 @@ import { showErrorToast } from './utils.js';
 // Exported for use in rendering transforms
 export const QUANT_ORIGIN_X = 40.0;
 export const QUANT_ORIGIN_Y = 98.0;
-export const QUANT_SCALE = 1 << 24; // 16,777,216
+// 2^24 = 16,777,216 gives ~0.015mm precision at world coordinate scale (0-256 at zoom 0)
+// This is far more than needed for map display (~1-2m) but ensures no visible quantization artifacts
+// Uses full range of positive int32 (2^31 / 256 ≈ 2^24) for optimal storage efficiency
+export const QUANT_SCALE = 1 << 24;
+
+// Network timeout constants
+const TIMEOUT_DATA_FETCH = 15000;    // 15s for main data (street sweeping, meters, zones) - typically ~200KB compressed
+const TIMEOUT_BASEMAP_FETCH = 30000; // 30s for basemap (OSM roads, parks, water) - larger file, can be slower
 
 export class DataLoader {
     constructor() {
@@ -33,7 +40,7 @@ export class DataLoader {
 
         // Retry settings
         this.MAX_RETRIES = 3;
-        this.RETRY_DELAY = 1000; // 1 second, will use exponential backoff
+        this.RETRY_DELAY = 1000; // 1 second base delay, will use exponential backoff
 
         // Cached data (memory only - browser handles HTTP caching via ETag)
         this.preprocessedData = null;
@@ -47,40 +54,26 @@ export class DataLoader {
         // Track load errors for UI feedback
         this._dataLoadError = null;
         this._basemapLoadError = null;
-
-        // Clean up any old localStorage cache from previous versions
-        this.clearLegacyCache();
-    }
-
-    /**
-     * Clear legacy localStorage cache entries from older code versions.
-     * The app no longer uses localStorage, but old entries may exist.
-     */
-    clearLegacyCache() {
-        try {
-            const keysToRemove = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const key = localStorage.key(i);
-                if (key && key.startsWith('sfpark_')) {
-                    keysToRemove.push(key);
-                }
-            }
-            if (keysToRemove.length > 0) {
-                console.log(`Clearing ${keysToRemove.length} legacy cache entries...`);
-                keysToRemove.forEach(key => localStorage.removeItem(key));
-            }
-        } catch (error) {
-            // localStorage may be unavailable in some contexts
-            console.warn('Could not clear legacy cache:', error.message);
-        }
     }
 
     /**
      * Decode base64-encoded little-endian int32 pairs to Int32Array
-     * Input: base64 string encoding [x0,y0,x1,y1,...] as int32 pairs
-     * Output: Int32Array with flat [x,y,x,y,...] quantized coordinates
      *
-     * Coordinates stay quantized - dequantization happens at render time
+     * ALL coordinate data (street sweeping, parking meters, blue zones, RPP zones, basemap)
+     * uses int32 quantization with origin (40.0, 98.0) and scale 2^24 for:
+     * - 50% size reduction vs float64 (8 bytes/point vs 16 bytes/point)
+     * - Sub-millimeter precision (far exceeding map display needs)
+     *
+     * Coordinate systems used in this app:
+     * - Lat/Lng: WGS84 geographic coordinates (degrees) - input from APIs
+     * - World coords: Web Mercator projection, 0-256 at zoom 0 - standard web maps
+     * - Quantized int32: World coords converted to integers for compact storage
+     * - Canvas pixels: Final rendering coordinates (viewport-dependent)
+     *
+     * Input: base64 string encoding [qx0,qy0,qx1,qy1,...] as int32 pairs (quantized world coords)
+     * Output: Int32Array with flat [qx,qy,qx,qy,...] quantized coordinates
+     *
+     * Coordinates stay quantized - dequantization to world coords happens at render time
      * using pre-computed transform constants for efficiency.
      *
      * Using a contiguous typed array instead of nested arrays reduces:
@@ -88,7 +81,7 @@ export class DataLoader {
      * - GC pressure (single allocation vs thousands)
      * - Pointer chasing (better cache locality)
      *
-     * @param {string} base64 Base64-encoded int32 coords
+     * @param {string} base64 Base64-encoded int32 coords (quantized world coordinate system)
      * @returns {Int32Array} Flat array of [qx,qy,qx,qy,...] quantized coordinates
      */
     decodeCoords(base64) {
@@ -101,14 +94,6 @@ export class DataLoader {
         return new Int32Array(bytes.buffer);
     }
 
-    /**
-     * Decode base64-encoded single point to Int32Array([qx, qy])
-     * @param {string} base64 Base64-encoded point
-     * @returns {Int32Array} [qx, qy] as Int32Array(2)
-     */
-    decodePoint(base64) {
-        return this.decodeCoords(base64);
-    }
 
     /**
      * Fetch with timeout
@@ -217,7 +202,7 @@ export class DataLoader {
         __PERF__ && console.time('⏱ data:total');
         __PERF__ && console.time('⏱ data:fetch');
 
-        const response = await this.fetchWithTimeout(this.DATA_URL, 15000);
+        const response = await this.fetchWithTimeout(this.DATA_URL, TIMEOUT_DATA_FETCH);
         if (!response.ok) {
             throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
@@ -280,7 +265,7 @@ export class DataLoader {
         __PERF__ && console.time('⏱ basemap:total');
         __PERF__ && console.time('⏱ basemap:fetch');
 
-        const data = await this.fetchWithRetry(this.BASEMAP_URL, 30000);
+        const data = await this.fetchWithRetry(this.BASEMAP_URL, TIMEOUT_BASEMAP_FETCH);
 
         __PERF__ && console.timeEnd('⏱ basemap:fetch');
 
@@ -443,7 +428,7 @@ export class DataLoader {
 
             if (geomType === 'P') {
                 // Point: decode to qx, qy quantized coords
-                const coords = this.decodePoint(f.c);
+                const coords = this.decodeCoords(f.c);
                 return { x: coords[0], y: coords[1], ...f, c: undefined, g: undefined };
             } else if (geomType === 'Y') {
                 // Polygon: decode ring coords (Int32Array quantized)

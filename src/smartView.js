@@ -4,6 +4,11 @@
 
 import { setupDropdown } from './utils.js';
 
+// RPP zone letters (A-Z plus special zones)
+const RPP_ZONES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+                   'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+                   'AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'HV'];
+
 export class SmartViewController {
     constructor(map, layerManager, uiController) {
         this.map = map;
@@ -198,7 +203,7 @@ export class SmartViewController {
                 const value = option.dataset.value;
                 this.setPermitZone(value);
                 this.updateZoneDisplay(value);
-                zoneDropdown.classList.add('hidden');
+                zoneDropdown.classList.remove('show'); // Close dropdown (managed by setupDropdown)
             }
         });
 
@@ -466,40 +471,15 @@ export class SmartViewController {
         displaySpan.style.fontWeight = displayColor ? '600' : '';
     }
 
-    /**
-     * Generate RPP zone options (A-Z) with color indicators
-     */
-    generateZoneOptions() {
-        const zones = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
-                       'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-                       'AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'HV'];
-
-        // First option: "Show all" (default), second: "None", then individual zones
-        let html = '<option value="">Show all</option>';
-        html += '<option value="none">None</option>';
-
-        // Add zones with color-coded prefix and inline styles
-        html += zones.map(z => {
-            const color = this.layerManager.getZoneColorByName(z);
-            // Use inline style for better browser support
-            return `<option value="${z}" style="color: ${color}; font-weight: 600;" data-color="${color}">■ Zone ${z}</option>`;
-        }).join('');
-
-        return html;
-    }
 
     /**
      * Generate custom dropdown options for RPP zones with full color support
      */
     generateZoneOptionsCustom() {
-        const zones = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
-                       'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-                       'AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'HV'];
-
         let html = '<div class="custom-select-option" data-value="">Show all</div>';
         html += '<div class="custom-select-option" data-value="none">None</div>';
 
-        html += zones.map(z => {
+        html += RPP_ZONES.map(z => {
             const color = this.layerManager.getZoneColorByName(z);
             return `<div class="custom-select-option" data-value="${z}">
                         <span style="color: ${color}; font-weight: 600;">■</span> Zone ${z}
@@ -532,6 +512,9 @@ export class SmartViewController {
      *
      * Uses pre-parsed integer values from the proxy (slim keys):
      * - d: dayIndex (0=Sunday, 1=Monday, ..., 6=Saturday, 7=Holiday)
+     *      Note: 7 (Holiday) is a SCHEDULE TYPE, not a day of week
+     *      Holiday schedules activate on specific dates (Jan 1, Thanksgiving, Dec 25)
+     *      regardless of which day of the week those dates fall on
      * - s: startMin (minutes since midnight, e.g., 540 = 9:00 AM)
      * - e: endMin (minutes since midnight, e.g., 1080 = 6:00 PM)
      *
@@ -595,7 +578,7 @@ export class SmartViewController {
 
     /**
      * Get color for a single schedule
-     * @param {Object} schedule Schedule object with d, s, e, w
+     * @param {Object} schedule Schedule object with d, s, e, w, h
      * @returns {string} Color hex code
      */
     _getScheduleColor(schedule) {
@@ -606,7 +589,57 @@ export class SmartViewController {
             return '#808080';  // Gray: incomplete data
         }
 
-        // Use cached time values (set by _cacheCurrentTime before refresh loop)
+        const isHolidaySchedule = dayIndex === 7;
+
+        // Delegate to appropriate handler
+        if (isHolidaySchedule) {
+            return this._getHolidayScheduleColor(schedule, startMin, endMin);
+        } else {
+            return this._getRegularScheduleColor(schedule, dayIndex, startMin, endMin, weekPattern);
+        }
+    }
+
+    /**
+     * Get color for a holiday schedule (dayIndex = 7)
+     * Holiday schedules only activate on actual holidays
+     * @param {Object} schedule Schedule object
+     * @param {number} startMin Start time in minutes
+     * @param {number} endMin End time in minutes
+     * @returns {string} Color hex code
+     */
+    _getHolidayScheduleColor(schedule, startMin, endMin) {
+        const currentMinutes = this._cachedMinutes ?? 0;
+        const todayIsHoliday = this._cachedTodayIsHoliday ?? false;
+        const tomorrowIsHoliday = this._cachedTomorrowIsHoliday ?? false;
+
+        if (todayIsHoliday) {
+            if (currentMinutes >= startMin && currentMinutes < endMin) {
+                return '#ff0000';  // Red: Holiday cleaning NOW
+            }
+            if (currentMinutes < startMin) {
+                return '#ffa500';  // Orange: Holiday cleaning later today
+            }
+            return '#81c784';  // Green: Holiday cleaning already done
+        }
+
+        if (tomorrowIsHoliday) {
+            return '#ffff00';  // Yellow: Holiday cleaning tomorrow
+        }
+
+        return '#81c784';  // Green: No holiday cleaning scheduled
+    }
+
+    /**
+     * Get color for a regular schedule (dayIndex 0-6)
+     * Regular schedules are suspended on holidays unless h=1 (continues on holidays)
+     * @param {Object} schedule Schedule object
+     * @param {number} dayIndex Day of week (0-6)
+     * @param {number} startMin Start time in minutes
+     * @param {number} endMin End time in minutes
+     * @param {string} weekPattern Week pattern bitmap
+     * @returns {string} Color hex code
+     */
+    _getRegularScheduleColor(schedule, dayIndex, startMin, endMin, weekPattern) {
         const currentDayIndex = this._cachedDayIndex ?? this.predictedDate?.getDay() ?? new Date().getDay();
         const currentMinutes = this._cachedMinutes ?? 0;
         const tomorrowDayIndex = this._cachedTomorrowIndex ?? ((currentDayIndex + 1) % 7);
@@ -615,27 +648,7 @@ export class SmartViewController {
         const weekOfMonth = this._cachedWeekOfMonth ?? 1;
         const tomorrowWeekOfMonth = this._cachedTomorrowWeekOfMonth ?? 1;
 
-        const isHolidaySchedule = dayIndex === 7;
-
-        // Holiday logic: Holiday schedules only apply on holidays
-        if (isHolidaySchedule) {
-            if (todayIsHoliday) {
-                if (currentMinutes >= startMin && currentMinutes < endMin) {
-                    return '#ff0000';  // Red: Holiday cleaning NOW
-                }
-                if (currentMinutes < startMin) {
-                    return '#ffa500';  // Orange: Holiday cleaning later today
-                }
-                return '#81c784';  // Green: Holiday cleaning already done
-            }
-            if (tomorrowIsHoliday) {
-                return '#ffff00';  // Yellow: Holiday cleaning tomorrow
-            }
-            return '#81c784';  // Green: No holiday cleaning scheduled
-        }
-
-        // Regular schedule logic (non-holiday features)
-        // On holidays, regular cleaning is suspended UNLESS h=1 (continues on holidays)
+        // Check if schedule is suspended due to holidays
         const continuesOnHoliday = schedule.h === 1;
         if (todayIsHoliday && dayIndex === currentDayIndex && !continuesOnHoliday) {
             return '#81c784';  // Green: Holiday, regular cleaning suspended
@@ -644,7 +657,7 @@ export class SmartViewController {
             return '#81c784';  // Green: Tomorrow is holiday, regular cleaning suspended
         }
 
-        // Same day as sweeping - also check week-of-month pattern
+        // Check if schedule is active today
         if (dayIndex === currentDayIndex && this._weekPatternMatches(weekPattern, weekOfMonth)) {
             if (currentMinutes >= startMin && currentMinutes < endMin) {
                 return '#ff0000';  // Red: No parking now
@@ -655,7 +668,7 @@ export class SmartViewController {
             return '#81c784';  // Green: Already done today
         }
 
-        // Sweeping is tomorrow - also check week-of-month pattern
+        // Check if schedule is active tomorrow
         if (dayIndex === tomorrowDayIndex && this._weekPatternMatches(weekPattern, tomorrowWeekOfMonth)) {
             return '#ffff00';  // Yellow: Sweeping tomorrow
         }
@@ -675,9 +688,14 @@ export class SmartViewController {
     }
 
     // =========================================================================
-    // Holiday Detection
-    // SF street cleaning is suspended on: New Year's Day, Thanksgiving, Christmas
-    // Streets with "Holiday" schedules are cleaned on these days at special times
+    // Holiday Detection & Schedule Logic
+    //
+    // SF street cleaning is SUSPENDED on holidays: New Year's Day, Thanksgiving, Christmas
+    // Streets with dayIndex=7 ("Holiday" schedule type) are cleaned on these specific dates.
+    //
+    // Important: Day index 7 is a SCHEDULE TYPE, not a day of the week.
+    // Holiday schedules activate on specific calendar dates, regardless of which day of
+    // the week those dates fall on (e.g., Christmas 2025 is Thursday, but uses dayIndex=7).
     // =========================================================================
 
     /**
@@ -848,14 +866,6 @@ export class SmartViewController {
             await this.layerManager.toggleLayer('streetSweeping', true);
         }
         this.syncCheckbox('streetSweeping', true);
-    }
-
-    /**
-     * Show all detailed layers
-     */
-    showDetailedLayers() {
-        // Just remove filtering - let user control checkboxes
-        // No automatic layer toggling in detailed mode
     }
 
     /**

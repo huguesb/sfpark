@@ -274,6 +274,10 @@ export function positionDropdown(button, dropdown, options = {}) {
 
 /**
  * Set up dropdown event handlers with scroll/resize repositioning
+ *
+ * Visibility convention: Use 'show' class for visible state (not 'hidden').
+ * This allows CSS to default dropdowns to hidden without JavaScript.
+ *
  * @param {HTMLElement} button The trigger button
  * @param {HTMLElement} dropdown The dropdown element
  * @param {Object} options Options including positioning options
@@ -285,16 +289,13 @@ export function setupDropdown(button, dropdown, options = {}) {
     const { onOpen, onClose, ...positionOptions } = options;
 
     const reposition = () => {
-        if (!dropdown.classList.contains('hidden') && !dropdown.classList.contains('show')) {
-            // Dropdown is visible (check both class conventions)
-            positionDropdown(button, dropdown, positionOptions);
-        } else if (dropdown.classList.contains('show')) {
+        // Only reposition if dropdown is currently visible
+        if (dropdown.classList.contains('show')) {
             positionDropdown(button, dropdown, positionOptions);
         }
     };
 
     const close = () => {
-        dropdown.classList.add('hidden');
         dropdown.classList.remove('show');
         button.classList.remove('active');
         onClose?.();
@@ -302,15 +303,16 @@ export function setupDropdown(button, dropdown, options = {}) {
 
     const toggle = (e) => {
         e.stopPropagation();
-        const willOpen = dropdown.classList.contains('hidden') || !dropdown.classList.contains('show');
+        const isCurrentlyOpen = dropdown.classList.contains('show');
 
-        if (willOpen) {
-            dropdown.classList.remove('hidden');
+        if (!isCurrentlyOpen) {
+            // Open dropdown
             dropdown.classList.add('show');
             button.classList.add('active');
             positionDropdown(button, dropdown, positionOptions);
             onOpen?.();
         } else {
+            // Close dropdown
             close();
         }
     };

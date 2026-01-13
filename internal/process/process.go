@@ -29,11 +29,6 @@ type ProcessedLayer struct {
 	Features []SlimFeature `json:"f"`
 }
 
-// StreetSweepingByDay groups features by day index for faster client-side processing
-// Keys are "0" through "7" (Sunday-Saturday, Holiday) and "n" for features with no day
-// DEPRECATED: Use MergedStreetSweeping instead
-type StreetSweepingByDay map[string][]SlimFeature
-
 // Schedule represents a single cleaning schedule for a street segment
 type Schedule struct {
 	D int   `json:"d"` // dayIndex (0=Sun, 6=Sat, 7=Holiday)
@@ -150,122 +145,6 @@ var (
 	timeHHMM   = regexp.MustCompile(`^(\d{3,4})$`)
 	timeColons = regexp.MustCompile(`^(\d{1,2}):(\d{2})$`)
 )
-
-// ProcessStreetSweepingByDay transforms street sweeping data into day-bucketed format.
-// This enables fast client-side color calculation by allowing iteration over only
-// the relevant days (today/tomorrow) instead of all 38K features.
-//
-// If rppZones is provided, each segment is tagged with its containing RPP zone
-// (only if ALL points of the segment are inside the zone's convex hull).
-//
-// Output structure:
-//
-//	{
-//	  "0": [...], // Sunday features
-//	  "1": [...], // Monday features
-//	  ...
-//	  "6": [...], // Saturday features
-//	  "7": [...], // Holiday features (special schedules for Jan 1, Thanksgiving, Dec 25)
-//	  "n": [...]  // Features with no day info
-//	}
-func ProcessStreetSweepingByDay(input *fetch.GeoJSON, rppZones []RPPZone) (StreetSweepingByDay, error) {
-	if input == nil {
-		return nil, fmt.Errorf("nil input")
-	}
-
-	// Initialize buckets for each day (0-6), holiday (7), plus "n" for no-day
-	output := make(StreetSweepingByDay)
-	for i := 0; i <= 7; i++ {
-		output[strconv.Itoa(i)] = make([]SlimFeature, 0)
-	}
-	output["n"] = make([]SlimFeature, 0)
-
-	rppTagged := 0
-
-	for _, f := range input.Features {
-		sf := SlimFeature{
-			G: "L", // LineString
-		}
-
-		// Parse weekday to dayIndex
-		var dayKey string
-		if weekday, ok := f.Properties["weekday"].(string); ok {
-			if idx, found := parseDayIndex(weekday); found {
-				sf.D = &idx
-				dayKey = strconv.Itoa(idx)
-			}
-		}
-		if sf.D == nil {
-			if fullname, ok := f.Properties["fullname"].(string); ok {
-				if idx, found := parseDayIndex(fullname); found {
-					sf.D = &idx
-					dayKey = strconv.Itoa(idx)
-				}
-			}
-		}
-		if dayKey == "" {
-			dayKey = "n" // No day info
-		}
-
-		// Parse times
-		if fromHour := extractHour(f.Properties["fromhour"]); fromHour >= 0 {
-			mins := fromHour * 60
-			sf.S = &mins
-		}
-		if toHour := extractHour(f.Properties["tohour"]); toHour >= 0 {
-			mins := toHour * 60
-			sf.E = &mins
-		}
-
-		// Street name
-		if name, ok := f.Properties["corridor"].(string); ok && name != "" {
-			sf.N = name
-		} else if name, ok := f.Properties["street_name"].(string); ok && name != "" {
-			sf.N = name
-		}
-
-		// Side
-		if side, ok := f.Properties["cnnrightleft"].(string); ok {
-			sf.Sd = side
-		}
-
-		// Coordinates with reduced precision (still in lat/lng for spatial checks)
-		// Skip features with null/invalid geometry (source API sometimes has these)
-		coords := reduceLineStringCoords(f.Geometry.Coordinates)
-		if coords == nil || len(coords) < 2 {
-			continue
-		}
-
-		// Check if segment is fully contained in RPP zone(s) - needs lat/lng
-		if len(rppZones) > 0 {
-			// Convert coords to Points for spatial check
-			linePoints := make([]Point, len(coords))
-			for i, c := range coords {
-				linePoints[i] = Point{Lng: c[0], Lat: c[1]}
-			}
-
-			// Find all containing zones (may be multiple overlapping zones)
-			zones, minHrLimit := FindContainingZones(linePoints, rppZones)
-			if zones != "" {
-				sf.Z = zones // comma-separated if multiple
-				sf.Hr = &minHrLimit
-				rppTagged++
-			}
-		}
-
-		// Convert to world coords and encode as base64 binary
-		worldCoords := latLngCoordsToWorld(coords)
-		sf.C = encodeCoords(worldCoords)
-
-		output[dayKey] = append(output[dayKey], sf)
-	}
-
-	if len(rppZones) > 0 {
-		fmt.Printf("    Tagged %d segments with RPP zone info\n", rppTagged)
-	}
-
-	return output, nil
-}
 
 // ProcessStreetSweepingMerged transforms street sweeping data with merged schedules.
 // Segments with identical coordinates are merged into a single feature with multiple schedules.

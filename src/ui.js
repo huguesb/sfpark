@@ -5,6 +5,9 @@
 
 import { buildGeocodingURL, extractUniqueValues, showToast, setupDropdown } from './utils.js';
 
+// UI timing constants
+const SEARCH_DEBOUNCE_MS = 300; // Delay before triggering search after user stops typing
+
 export class UIController {
     constructor(map, layerManager, geolocation, dataLoader) {
         this.map = map;
@@ -269,7 +272,7 @@ export class UIController {
             // Debounce search
             debounceTimer = setTimeout(async () => {
                 await this.performSearch(query);
-            }, 300);
+            }, SEARCH_DEBOUNCE_MS);
         });
 
         // Close results when clicking outside
@@ -439,35 +442,6 @@ export class UIController {
     }
 
     /**
-     * Show a popup with feature information
-     * @param {Object} feature Feature object
-     * @param {Object|Array} latlng Location to show popup {lat, lng} or [lat, lng]
-     */
-    showPopup(feature, latlng) {
-        const content = this.createPopupContent(feature);
-        const lat = Array.isArray(latlng) ? latlng[0] : latlng.lat;
-        const lng = Array.isArray(latlng) ? latlng[1] : latlng.lng;
-        this.map.showPopup(lat, lng, content);
-    }
-
-    /**
-     * Create popup HTML content from feature properties
-     * @param {Object} feature Feature object
-     * @returns {string} HTML content
-     */
-    createPopupContent(feature) {
-        const props = feature.props || feature;
-
-        // TODO: Create appropriate popup content based on feature type
-        return `
-            <div class="popup-content">
-                <h3>Feature Details</h3>
-                <pre>${JSON.stringify(props, null, 2)}</pre>
-            </div>
-        `;
-    }
-
-    /**
      * Update feature count display for a layer
      * @param {string} layerName Name of the layer
      * @param {number} count Number of features
@@ -568,16 +542,6 @@ export class UIController {
             label.appendChild(select);
             container.appendChild(label);
         }
-    }
-
-    /**
-     * Generate filters for street sweeping
-     * @param {HTMLElement} container Container element
-     * @param {Object} layerData Layer data
-     */
-    generateSweepingFilters(container, layerData) {
-        // Filters are now inline in the layer toggle (see day-filter-dropdown in HTML)
-        // No need to generate separate filter section
     }
 
     /**

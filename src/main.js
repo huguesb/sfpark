@@ -62,6 +62,41 @@ let useWebGL = rendererSelection.useWebGL;
 let rendererReason = rendererSelection.reason;
 let actualRenderer = null; // Set after initialization
 
+/**
+ * Create map with automatic WebGL fallback to Canvas 2D
+ * @param {HTMLElement} container Map container element
+ * @param {Object} options Map options (center, zoom)
+ * @param {boolean} preferWebGL Whether to try WebGL first
+ * @returns {{map: Object, renderer: string, reason: string}} Map instance and renderer info
+ */
+function createMapWithFallback(container, options, preferWebGL) {
+    const MapClass = preferWebGL ? SFParkMapWebGL : SFParkMap;
+    const initialRenderer = preferWebGL ? 'webgl' : 'canvas';
+
+    try {
+        const map = new MapClass(container, options);
+        return {
+            map,
+            renderer: initialRenderer,
+            reason: rendererReason
+        };
+    } catch (e) {
+        // If WebGL fails, fall back to Canvas 2D
+        if (preferWebGL) {
+            console.warn('WebGL initialization failed, falling back to Canvas 2D:', e.message);
+            const map = new SFParkMap(container, options);
+            return {
+                map,
+                renderer: 'canvas',
+                reason: 'WebGL init failed'
+            };
+        } else {
+            // Canvas 2D failed - this is fatal
+            throw e;
+        }
+    }
+}
+
 // Application state
 const app = {
     map: null,
@@ -83,30 +118,17 @@ async function init() {
         // Initialize map (auto-detect WebGL or use URL override)
         __PERF__ && console.time('⏱ map:init');
         const container = document.getElementById('map');
-        const MapClass = useWebGL ? SFParkMapWebGL : SFParkMap;
 
-        try {
-            app.map = new MapClass(container, {
-                center: { lat: 37.7749, lng: -122.4194 },
-                zoom: 13
-            });
-            actualRenderer = useWebGL ? 'webgl' : 'canvas';
-            console.log(`Map initialized with ${actualRenderer === 'webgl' ? 'WebGL' : 'Canvas 2D'} renderer (${rendererReason})`);
-        } catch (e) {
-            // Fall back to Canvas 2D if WebGL fails
-            if (useWebGL) {
-                console.warn('WebGL initialization failed, falling back to Canvas 2D:', e.message);
-                app.map = new SFParkMap(container, {
-                    center: { lat: 37.7749, lng: -122.4194 },
-                    zoom: 13
-                });
-                actualRenderer = 'canvas';
-                rendererReason = 'WebGL init failed';
-                console.log('Map initialized with Canvas 2D renderer (fallback)');
-            } else {
-                throw e;
-            }
-        }
+        const mapResult = createMapWithFallback(container, {
+            center: { lat: 37.7749, lng: -122.4194 },
+            zoom: 13
+        }, useWebGL);
+
+        app.map = mapResult.map;
+        actualRenderer = mapResult.renderer;
+        rendererReason = mapResult.reason;
+
+        console.log(`Map initialized with ${actualRenderer === 'webgl' ? 'WebGL' : 'Canvas 2D'} renderer (${rendererReason})`);
         __PERF__ && console.timeEnd('⏱ map:init');
 
         // Initialize data loader
