@@ -12,18 +12,17 @@
 - **Build process**: `build.sh` generates all content under `dist/` (gitignored, auto-generated). Ignore `dist/` unless specifically investigating build issues.
 
 ## Architecture
-- **Backend**: Scheduled data refresh, served statically via nginx. Runs on node "buro"
+- **Backend**: Scheduled data refresh via `deploy/refresh-data.sh`, served statically via nginx. Runs on node "buro"
 - **Frontend**: Static HTML/CSS/JS, served statically via nginx. Runs on a VPS
 - Data generation: `go build ./cmd/sfpark-gen && ./sfpark-gen` produces `data.json.gz` and `data.json.br`
 - Brotli compression: ~20% smaller than gzip, supported by 96% of browsers
 
 ## Tech Stack
-- Custom map implementation (no Leaflet) - see `src/map/SFParkMap.js`
-- Go backend for data processing - see `internal/process/`
-- Data format version 3: merged street segments with schedules array
-- Basemap format version 3: int32 quantized coords + SF land polygon
-- Float64Array + base64 encoding for main data coordinates
-- Int32 quantized coords for basemap (50% smaller)
+- Custom map with Canvas 2D (default) or WebGL (`?webgl=1`) - see `src/map/`
+- Go backend for data processing - see `internal/process/` and `internal/fetch/`
+- Data format version 6: merged street segments with schedules array, holiday continuation flag
+- Basemap format version 5: multiple land polygons (SF mainland + Treasure Island/YBI)
+- All coordinates use int32 quantization (8 bytes/point vs 16 for float64)
 
 ## Data Format Versioning
 - Any change to the data format must be mirrored between frontend and backend
@@ -34,45 +33,62 @@
 - Regenerate data: `./sfpark-gen`
 - User will deploy and test themselves
 
+## ETag Caching & Skip-Generation
+
+The data generator uses ETag-based conditional requests to minimize network traffic and processing time.
+
+**Cache location**: `.cache/` directory contains:
+- `metadata.json`: ETag and SHA256 hash for each data source
+- `{source-name}.json`: Cached response data
+
+**Skip-generation logic** (`internal/fetch/fetch.go:CanSkipGeneration`):
+1. Load `GenerationRecord` embedded in existing output file (`"g"` field)
+2. Check if VCS revision and data version match current binary
+3. Check if cached input hashes match previous generation
+4. Send conditional GET requests (If-None-Match) to all data sources
+5. If all return 304 Not Modified → skip generation entirely
+
+**GenerationRecord** (embedded in output JSON):
+```json
+{
+  "g": {
+    "vcs_rev": "abc1234",
+    "data_version": 6,
+    "input_hashes": {
+      "street-sweeping": "sha256...",
+      "parking-meters": "sha256...",
+      "parking-regulations": "sha256...",
+      "blue-zones": "sha256..."
+    }
+  }
+}
+```
+
 ## Binary Coordinate Encoding
 
-### Main Data (float64)
-Coordinates are stored as base64-encoded little-endian float64 pairs for compact transfer and efficient memory use.
-
-**Encoding (Go)**: `process.go:encodeCoords()`
-- Input: `[][]float64` of `[x, y]` world coordinates (Web Mercator, 0-256 at zoom 0)
-- Output: base64 string of packed float64 pairs (16 bytes per point)
-- Format: `[x0, y0, x1, y1, ...]` as little-endian float64s
-
-**Decoding (JS)**: `dataLoader.js:decodeCoords()`
-- Input: base64 string
-- Output: `Float64Array` with flat `[x, y, x, y, ...]` layout
-- Benefits: Single allocation, no GC pressure from per-point arrays, better cache locality
-
-### Basemap Data (int32 quantized)
-Basemap coordinates use int32 quantization for 50% size reduction with sub-millimeter precision.
+All coordinates (main data and basemap) use int32 quantization for 50% size reduction.
 
 **Quantization parameters** (must match in Go and JS):
 ```
-Origin: (40.0, 98.0) in world coords
+Origin: (40.0, 98.0) in world coords (Web Mercator, 0-256 at zoom 0)
 Scale: 2^24 = 16,777,216
+Precision: ~0.015mm (far exceeds display needs)
 ```
 
-**Encoding (Go)**: `process.go:encodeInt32Coords()`
-- Converts world coords to int32: `ix = int32((x - 40.0) * 2^24)`
-- Output: base64 string of packed int32 pairs (8 bytes per point vs 16 for float64)
+**Encoding (Go)**: `process.go:encodeCoords()`
+- Input: `[][]float64` of `[x, y]` world coordinates
+- Quantization: `ix = int32((x - 40.0) * 2^24)`
+- Output: base64 string of packed int32 pairs (8 bytes per point)
 
-**Decoding (JS)**: `dataLoader.js:decodeInt32Coords()`
+**Decoding (JS)**: `dataLoader.js:decodeCoords()`
 - Input: base64 string
-- Output: `Float64Array` with dequantized world coordinates
-- Dequantization: `x = 40.0 + ix / 2^24`
-
-**Precision**: The scale factor of 2^24 gives ~0.015mm precision at world coord scale, far exceeding map display needs.
+- Output: `Int32Array` with flat `[qx, qy, qx, qy, ...]` quantized coordinates
+- Dequantization happens at render time in ViewportController
 
 ## Basemap Fill-Invert Coastline
 The basemap uses a "fill-invert" approach for clean sea/land distinction:
 1. Fill entire canvas with water color (light blue)
-2. Draw SF land polygon on top (light gray)
+2. Draw SF land polygon(s) on top (light gray) - includes mainland + Treasure Island/YBI
 3. Draw water bodies (lakes, bays) on top of land
 4. Draw parks, then roads
 
@@ -100,8 +116,9 @@ Street segments are tagged with their containing RPP zone(s) for permit-aware fi
 
 **Zone tagging** (`process.go:FindContainingZones`):
 - For each street segment, check if ALL points lie within any zone's hull
-- Uses ray-casting point-in-polygon test
+- Uses bounding box pre-filter for 2x speedup (skip zones whose bbox doesn't contain segment)
+- Uses ray-casting point-in-polygon test for precise check
 - If segment spans multiple zones, stores comma-separated sorted list (e.g., "A,B")
 - Stores minimum hour limit among all containing zones
 
-**Performance note**: O(segments × zones × hull_vertices) per data generation. Acceptable for batch processing (~38k segments, ~40 zones). Not optimized with spatial index since it only runs server-side during data generation.
+**Performance**: Bounding box optimization reduces checks significantly. Full dataset processes in ~20ms.
