@@ -48,7 +48,8 @@ location = /sfpark/data.json {
 location = /sfpark/data.json.br {
     alias $APP_DIR/generated/data.json.br;
     add_header Content-Encoding br always;
-    add_header Content-Type application/json always;
+    types { }
+    default_type application/json;
     add_header Cache-Control "no-cache";
     etag on;
     add_header Access-Control-Allow-Origin "*";
@@ -69,7 +70,8 @@ location = /sfpark/data-basemap.json {
 location = /sfpark/data-basemap.json.br {
     alias $APP_DIR/generated/data-basemap.json.br;
     add_header Content-Encoding br always;
-    add_header Content-Type application/json always;
+    types { }
+    default_type application/json;
     add_header Cache-Control "no-cache";
     etag on;
     add_header Access-Control-Allow-Origin "*";
